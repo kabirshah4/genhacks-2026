@@ -3,6 +3,7 @@
 
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import { CrateScreen, PlayerScreen, RecordingsScreen, SettingsScreen, StudioScreen } from '@/ui/screens.tsx'
+import { FriendsScreen } from '@/ui/friends.tsx'
 import { cx } from '@/ui/parts.tsx'
 import { loadLibrary } from '@/store/library.ts'
 import { starterDiscs } from '@/store/music.ts'
@@ -14,12 +15,13 @@ const TABS = [
   { id: 'crate', n: '02', name: 'Crate', Screen: CrateScreen },
   { id: 'recordings', n: '03', name: 'Recordings', short: 'Audio', Screen: RecordingsScreen },
   { id: 'studio', n: '04', name: 'Studio', Screen: StudioScreen },
+  { id: 'friends', n: '05', name: 'Friends', Screen: FriendsScreen },
 ] as const
 const SETTINGS = { id: 'settings', n: '⚙', name: 'Settings', Screen: SettingsScreen }
 type TabId = (typeof TABS)[number]['id'] | 'settings'
 
 const fromHash = (): TabId => {
-  const h = location.hash.replace('#/', '')
+  const h = location.hash.replace('#/', '').split('?')[0]
   return ([...TABS.map((t) => t.id), 'settings'] as string[]).includes(h) ? (h as TabId) : 'player'
 }
 
@@ -57,7 +59,7 @@ export default function App() {
           <h1 className="display text-[56px] sm:text-[104px]">HB-1</h1>
           <div className="mb-2 hidden text-right sm:block">
             <p className="label">murmur · hum-to-beat machine</p>
-            <p className="label text-ink-3">phase 3 · your library</p>
+            <p className="label text-ink-3">phase 4 · friends</p>
           </div>
         </header>
 

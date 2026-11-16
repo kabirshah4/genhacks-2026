@@ -14,6 +14,17 @@ npm run dev
 
 Open the printed URL, allow the microphone and wear headphones.
 
+## Friends (multiplayer rooms)
+
+Rooms run on Cloudflare: a Worker plus one Durable Object per room (`server/`). Only note data is shared, never audio.
+
+```bash
+cd server
+npm install
+npx wrangler dev        # local rooms server on http://127.0.0.1:8787
+npx wrangler deploy     # deploy (needs a Cloudflare login), then set VITE_ROOMS_URL in web/.env
+```
+
 ## Test the engine (no browser or mic needed)
 
 ```bash

@@ -1,9 +1,10 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import * as Tone from 'tone'
-import { Band, type Mix, type Parts } from '@/audio/band.ts'
+import { Band, type Mix } from '@/audio/band.ts'
 import { getSession } from '@/audio/shared.ts'
-import { GRID_MARGIN, recordTake, type RecordPhase } from '@/audio/recordTake.ts'
-import { STYLES, styleInfo, type StyleId } from '@/engine/styles.ts'
+import { GRID_MARGIN } from '@/audio/recordTake.ts'
+import { fileSamples, sampleHum, useRecorder, type RecKind } from './recording.ts'
+import { STYLES, styleInfo } from '@/engine/styles.ts'
 import { burnHum, burnNotes, keepBass, keepBeatbox } from '@/store/burn.ts'
 import { createPlaylist, deleteDisc, getLibrary, deletePlaylist, deleteTake, setCurrent, takeAudio, togglePlaylist, updateDisc, updateTake, useLibrary, type Disc, type Take } from '@/store/library.ts'
 import { BARS, deckDisc, discMusic, styleName } from '@/store/music.ts'
@@ -23,44 +24,6 @@ const hasWebGL = () => {
 }
 const short = (k: string) => k.replace('major', 'maj').replace('minor', 'min')
 const pad3 = (n: number) => String(n).padStart(3, '0')
-
-// ---------------------------------------------------------------- recording (shared by every tab)
-
-type RecKind = 'hum' | 'beatbox' | 'bass'
-
-/** Count-in + capture + analysis, with a status line the screen can show. */
-function useRecorder() {
-  const [phase, setPhase] = useState<RecordPhase | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const busy = phase !== null
-  async function record(o: { bpm: number; style: StyleId; backing?: { parts: Parts; kind: RecKind } | null }) {
-    setError(null)
-    const s = await getSession()
-    const mute = o.backing?.kind === 'beatbox' ? { drums: true } : o.backing?.kind === 'bass' ? { bass: true } : { melody: true, chords: true, bass: true }
-    try {
-      const samples = await recordTake({ session: s, bpm: o.bpm, style: o.style, backing: o.backing ? { parts: o.backing.parts, mute } : null, onPhase: setPhase })
-      return { samples, sr: s.sampleRate }
-    } catch (e) {
-      setPhase(null)
-      setError(e instanceof Error && /denied|allowed|permission/i.test(e.message) ? 'microphone blocked: allow it in the address bar' : String(e instanceof Error ? e.message : e))
-      return null
-    }
-  }
-  const status =
-    phase?.kind === 'countin' ? `count in · ${phase.beat}` : phase?.kind === 'recording' ? `● rec · bar ${phase.bar}/${BARS}` : phase?.kind === 'analyzing' ? 'listening…' : null
-  return { phase, busy, error, record, done: () => setPhase(null), status }
-}
-
-/** Decode an audio file (or the bundled sample hum) and pad it so a note at 0:00 still counts. */
-async function fileSamples(file: Blob) {
-  const s = await getSession()
-  const decoded = await s.decodeFile(file as File)
-  const pad = Math.round(GRID_MARGIN * s.sampleRate)
-  const samples = new Float32Array(decoded.length + pad)
-  samples.set(decoded, pad)
-  return { samples, sr: s.sampleRate }
-}
-const sampleHum = async () => fileSamples(await (await fetch(`${import.meta.env.BASE_URL}demo/sample-hum.mp3`)).blob())
 
 // ---------------------------------------------------------------- 01 Player
 
