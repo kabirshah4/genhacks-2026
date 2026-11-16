@@ -258,7 +258,7 @@ export default function App() {
                 </button>
               </div>
             </div>
-            {isRec && <div className="meter" style={{ width: `${Math.min(100, level * 400)}%` }} />}
+            {isRec && <div className="meter" style={{ transform: `scaleX(${Math.min(1, level * 4)})` }} />}
             {r.id === 'drums' ? (
               <DrumGrid hits={drums} grid={grid} playhead={playhead} onToggle={toggleDrum} />
             ) : (

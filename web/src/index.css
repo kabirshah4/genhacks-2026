@@ -14,7 +14,7 @@
   --snare: #e5484d;
   --hat: #f5a524;
   color-scheme: light dark;
-  font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
   line-height: 1.45;
   color: var(--text);
 }

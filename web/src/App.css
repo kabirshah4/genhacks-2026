@@ -162,7 +162,9 @@ button:disabled {
   background: var(--rec);
   border-radius: 2px;
   margin-bottom: 8px;
-  transition: width 0.05s;
+  width: 100%;
+  transform-origin: left center;
+  transition: transform 0.05s linear;
 }
 .count {
   margin: 6px 0 0;
