@@ -1,0 +1,18 @@
+*{box-sizing:border-box;margin:0}
+body{background:#e9e9e7;color:#111;font:12px/1.3 ui-monospace,Menlo,monospace;padding:28px 36px;height:100vh;overflow:hidden}
+.rule{border-top:1px solid #111}
+.hair{border:1px solid #111}
+.dash{border:1px dashed #777}
+.lbl{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#555}
+.big{font:700 64px/1 "Helvetica Neue",Arial,sans-serif;letter-spacing:-.04em}
+.orange{background:#ff5a1f}
+.o-txt{color:#ff5a1f}
+.disc{border-radius:50%;border:1px solid #111;background:radial-gradient(circle,#e9e9e7 0 8%,#fff 8.5% 22%,#d6d6d3 22.5% 100%);display:grid;place-items:center;position:relative}
+.disc::after{content:"";position:absolute;inset:14%;border-radius:50%;border:1px dashed #999}
+.disc b{position:relative;z-index:1;font-size:10px;letter-spacing:.1em;background:#e9e9e7;padding:1px 4px}
+.fig{position:absolute;font-size:10px;color:#555;letter-spacing:.1em}
+.key{border:1px solid #111;display:grid;place-items:center;font-size:10px;letter-spacing:.08em;background:#f4f4f2}
+.lcd{background:#f2a23a;border:1px solid #111;padding:6px 8px;font-weight:700}
+.note{position:fixed;right:36px;bottom:20px;font-size:11px;color:#777}
+.row{display:flex}
+.key.orange{background:#ff5a1f;color:#fff}

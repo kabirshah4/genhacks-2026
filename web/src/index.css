@@ -1,129 +1,84 @@
 @import 'tailwindcss';
-@plugin 'tailwindcss-react-aria-components';
 
-/* Apple-style semantic colours. Light and dark follow the system setting. */
+/* HB-1 design tokens: light product shot, near-black ink, one orange.
+   Clean machine, raw page: hairlines, a visible grid, big condensed numerals. */
 @theme {
-  --font-sans: system-ui, -apple-system, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
-  --text-md: 1rem;
-  --text-md--line-height: 1.5rem;
+  --font-display: 'Archivo', 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+  --font-sans: var(--font-mono);
 
-  --color-page: var(--page);
-  --color-cell: var(--cell);
-  --color-ink: var(--label);
-  --color-ink-2: var(--label-2);
-  --color-ink-3: var(--label-3);
-  --color-sep: var(--separator);
-  --color-fill: var(--fill);
-  --color-rec: var(--red);
-  --color-tint: var(--orange);
-  --color-switch: var(--green);
-  --color-knob: #ffffff;
-  --color-thumb: var(--thumb);
-  --color-track: var(--fill-strong);
-  --color-line: transparent;
+  --color-ground: #e9e9e7;
+  --color-panel: #f4f4f2;
+  --color-ink: #111111;
+  --color-ink-2: #5f5f5b;
+  --color-ink-3: #9a9a95;
+  --color-line: #111111;
+  --color-faint: #d4d4d0;
+  --color-signal: #ff5a1f; /* the only accent: live things */
+  --color-lcd: #f2a23a;
+  --color-lcd-ink: #2a1600;
 
-  --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
-}
-
-:root {
-  --page: #f2f2f7;
-  --cell: #ffffff;
-  --label: #000000;
-  --label-2: rgb(60 60 67 / 0.6);
-  --label-3: rgb(60 60 67 / 0.3);
-  --separator: rgb(60 60 67 / 0.18);
-  --fill: rgb(118 118 128 / 0.08);
-  --fill-strong: rgb(120 120 128 / 0.16);
-  --red: #ff3b30;
-  --orange: #ff9500;
-  --green: #34c759;
-  --thumb: #ffffff;
-  --material: rgb(249 249 249 / 0.72);
-  --material-edge: rgb(255 255 255 / 0.5);
-  color-scheme: light dark;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --page: #000000;
-    --cell: #1c1c1e;
-    --label: #ffffff;
-    --label-2: rgb(235 235 245 / 0.6);
-    --label-3: rgb(235 235 245 / 0.3);
-    --separator: rgb(84 84 88 / 0.6);
-    --fill: rgb(118 118 128 / 0.18);
-    --fill-strong: rgb(120 120 128 / 0.32);
-    --red: #ff453a;
-    --orange: #ff9f0a;
-    --green: #30d158;
-    --thumb: #636366;
-    --material: rgb(30 30 30 / 0.72);
-    --material-edge: rgb(255 255 255 / 0.08);
-  }
+  --ease-machine: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 html,
 body {
-  background: var(--page);
-  color: var(--label);
-  font-family: var(--font-sans);
-  font-size: 100%;
-  line-height: 1.47;
-  letter-spacing: -0.01em;
+  background: var(--color-ground);
+  color: var(--color-ink);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1.4;
   -webkit-font-smoothing: antialiased;
-  -webkit-tap-highlight-color: transparent;
 }
 
-/* Feedback on press, instantly (pointer-down), released smoothly */
-button:not(:disabled) {
-  transition: transform 100ms ease-out, opacity 150ms ease, background-color 150ms ease;
+@layer components {
+/* Big condensed display type: tight tracking as it grows */
+.display {
+  font-family: var(--font-display);
+  font-stretch: 62%;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 0.88;
+  text-transform: uppercase;
 }
-button:not(:disabled):active {
-  transform: scale(0.97);
+
+/* Technical label: tiny, tracked, uppercase */
+.label {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-ink-2);
+}
+
+/* Raw page: a faint 12-column grid behind everything */
+.page-grid {
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent 0,
+    transparent calc((100% - 11 * 0px) / 12 - 1px),
+    rgb(0 0 0 / 0.07) calc((100% - 11 * 0px) / 12 - 1px),
+    rgb(0 0 0 / 0.07) calc((100%) / 12)
+  );
+}
+
+/* Hardware-feeling press: a short, firm travel */
+.key {
+  transition: transform 90ms var(--ease-machine), background-color 120ms ease, color 120ms ease;
+}
+.key:not(:disabled):active {
+  transform: translateY(1px) scale(0.98);
+}
 }
 
 :focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--orange) 60%, transparent);
+  outline: 2px solid var(--color-signal);
   outline-offset: 2px;
 }
 
-/* Translucent floating material (transport bar) */
-.material {
-  background: var(--material);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  backdrop-filter: blur(24px) saturate(180%);
-  box-shadow: inset 0 0.5px 0 var(--material-edge), 0 8px 32px rgb(0 0 0 / 0.12);
-}
-
-/* Timelines */
-.roll .beat { stroke: var(--separator); stroke-width: 0.03; }
-.roll .bar { stroke: var(--label-3); stroke-width: 0.06; }
-.roll .playhead { stroke: var(--red); stroke-width: 0.18; }
-.roll .cell { fill: var(--fill); cursor: pointer; }
-@media (hover: hover) and (pointer: fine) {
-  .roll .cell:hover { fill: var(--fill-strong); }
-}
-.roll .hit { fill: var(--orange); cursor: pointer; }
-.roll .note { fill: var(--orange); }
-
-/* "Listening…" bars, adapted from Uiverse.io by JkHuger (MIT); transform-only */
-.eq { display: inline-flex; align-items: center; gap: 3px; height: 14px; }
-.eq i { display: block; width: 3px; height: 100%; border-radius: 2px; background: currentColor; animation: eq-a 0.3s infinite alternate; }
-.eq i:nth-child(2) { animation-name: eq-b; animation-delay: 0.2s; }
-.eq i:nth-child(3) { animation-name: eq-c; animation-delay: 0.23s; animation-duration: 0.4s; }
-.eq i:nth-child(4) { animation-name: eq-b; animation-delay: 0.1s; }
-@keyframes eq-a { from { transform: scaleY(1); } to { transform: scaleY(0.5); } }
-@keyframes eq-b { from { transform: scaleY(0.3); } to { transform: scaleY(0.7); } }
-@keyframes eq-c { from { transform: scaleY(0.6); } to { transform: scaleY(0.9); } }
-
 @media (prefers-reduced-motion: reduce) {
-  .eq i { animation: none; transform: scaleY(0.6); }
-  button:not(:disabled):active { transform: none; }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .material { background: var(--cell); backdrop-filter: none; -webkit-backdrop-filter: none; }
-}
-@media (prefers-contrast: more) {
-  .material { background: var(--cell); box-shadow: 0 0 0 1px var(--label); }
+  .key:not(:disabled):active {
+    transform: none;
+  }
 }

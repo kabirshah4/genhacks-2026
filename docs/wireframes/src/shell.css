@@ -1,0 +1,15 @@
+.tabs{display:flex;border:1px solid #111;margin-top:14px}
+.tabs a{flex:1;padding:10px 14px;border-right:1px solid #111;text-decoration:none;color:#111;font-size:11px;letter-spacing:.12em;text-transform:uppercase;display:flex;gap:10px;align-items:baseline}
+.tabs a:last-child{border-right:0}
+.tabs a i{font-style:normal;color:#888}
+.tabs a.on{background:#111;color:#e9e9e7}.tabs a.on i{color:#ff5a1f}
+.tabs .sp{flex:2;cursor:default}
+.list{border-top:1px solid #111}
+.li{display:grid;align-items:center;border-bottom:1px solid #111;height:64px;gap:16px;padding:0 10px}
+.wave{height:30px;background:repeating-linear-gradient(90deg,#111 0 2px,transparent 2px 5px);mask:linear-gradient(transparent 0,#000 30%,#000 70%,transparent 100%);opacity:.55}
+.mini{width:44px;height:44px}
+.btn{border:1px solid #111;height:32px;padding:0 10px;display:inline-grid;place-items:center;font-size:10px;letter-spacing:.1em;background:#f4f4f2}
+.btn.o{background:#ff5a1f;color:#fff;border-color:#ff5a1f}
+.tabbar{position:fixed;left:0;right:0;bottom:0;display:flex;border-top:1px solid #111;background:#e9e9e7}
+.tabbar a{flex:1;height:64px;display:grid;place-items:center;text-align:center;font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:#111;text-decoration:none;border-right:1px solid #111;line-height:1.5}
+.tabbar a:last-child{border-right:0}.tabbar a.on{background:#111;color:#e9e9e7}
