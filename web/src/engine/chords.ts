@@ -38,8 +38,8 @@ export function pickChords(notes: Note[], key: Key, bars: number): Chord[] {
       // Gentle pulls toward the home chord at the start/end, and toward I/IV/V/vi generally.
       if (t.degree === 0 && (bar === 0 || bar === bars - 1)) score += 3
       if ([0, 3, 4, 5].includes(t.degree)) score += 0.5
-      // Avoid repeating the previous chord when another fits nearly as well.
-      if (chords.length && chords[chords.length - 1].rootPc === t.rootPc) score -= 0.75
+      // Beats sound better when the harmony moves: penalize repeating the previous chord.
+      if (chords.length && chords[chords.length - 1].rootPc === t.rootPc) score -= 4
       if (score > bestScore) {
         bestScore = score
         best = t

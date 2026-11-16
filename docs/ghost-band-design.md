@@ -10,6 +10,17 @@
 
 Your friends and their phones become a band: one beatboxes, one hums the bass, one hums the tune, and Ghost Band turns it into a real produced track.
 
+## Update (Nov 16): hum → beat is now the core
+- **One hum makes the whole beat.** Your tune sets the key and chords, and the chords drive the bass.
+- **Drum patterns come from genre conventions.** In Trap and Boom Bap, extra kicks land on your melody's rhythm.
+- **Styles:** Lo-fi, Trap and Boom Bap, each with its own instrument kit, swing and mix.
+- **Band mode (friends replacing parts with their own beatbox or bass hum) is now an optional layer** on top of that, and it's still the differentiator for the demo.
+- **Sound quality plan:**
+  1. Synth kits now
+  2. Royalty-free drum samples next
+  3. MusicGen-melody "Produce it" for fully produced audio
+- **We never train on commercial producers' beats.**
+
 ## Why this, not plain hum-to-song
 
 There are dozens of single-person hum-to-music tools. Ghost Band is different in two ways:

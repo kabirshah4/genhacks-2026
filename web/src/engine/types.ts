@@ -25,8 +25,16 @@ export type DrumType = 'kick' | 'snare' | 'hat'
 export const DRUM_TYPES: DrumType[] = ['kick', 'snare', 'hat']
 
 export type DrumHit = {
-  step: number
+  step: number // may be fractional (e.g. 32nd-note hi-hat rolls)
   type: DrumType
+  velocity?: number // 0-1, default 0.8
+}
+
+/** A voiced chord placed on the grid (style decides rhythm + voicing). */
+export type ChordEvent = {
+  step: number
+  length: number
+  midis: number[]
 }
 
 export type Key = {

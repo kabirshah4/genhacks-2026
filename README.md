@@ -19,6 +19,7 @@ Open the printed URL, allow the microphone and wear headphones.
 ```bash
 cd web
 node scripts/test-engine.ts
+node scripts/test-styles.ts
 ```
 
 ## Libraries and tools used
