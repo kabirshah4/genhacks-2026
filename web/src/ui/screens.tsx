@@ -1,29 +1,17 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import * as Tone from 'tone'
-import { AudioSession } from '@/audio/session.ts'
-import { Band, type Mix } from '@/audio/band.ts'
+import { Band, type Mix, type Parts } from '@/audio/band.ts'
+import { getSession } from '@/audio/shared.ts'
+import { GRID_MARGIN, recordTake, type RecordPhase } from '@/audio/recordTake.ts'
 import { STYLES, styleInfo, type StyleId } from '@/engine/styles.ts'
-import type { LabelInfo } from '@/three/labels.ts'
-import type { DeckDisc } from './Machine3D.tsx'
+import { burnHum, burnNotes, keepBass, keepBeatbox } from '@/store/burn.ts'
+import { createPlaylist, deleteDisc, getLibrary, deletePlaylist, deleteTake, setCurrent, takeAudio, togglePlaylist, updateDisc, updateTake, useLibrary, type Disc, type Take } from '@/store/library.ts'
+import { BARS, deckDisc, discMusic, styleName } from '@/store/music.ts'
+import { download, partsToMidi } from '@/store/midi.ts'
 import { CoverEditor } from './CoverEditor.tsx'
-import { setCover, useCovers } from './covers.ts'
-import { SAMPLE_CHORDS, SAMPLE_CRATE, SAMPLE_GRID, SAMPLE_PLAYLISTS, SAMPLE_SONG, SAMPLE_TAKES, sampleBeat } from './demo.ts'
-import { DiscArt, DrumGrid, Fader, Fig, Key, PianoRoll, SampleTag, Waveform, cx } from './parts.tsx'
+import { DiscArt, DrumGrid, Fader, Fig, Key, PianoRoll, Waveform, cx } from './parts.tsx'
 
 const Machine3D = lazy(() => import('./Machine3D.tsx'))
-
-const styleName = (id: StyleId) => STYLES.find((s) => s.id === id)!.name
-
-// Label objects are cached so the same disc always gets the same object:
-// textures are built from them, and rebuilding a texture per render would be wasteful.
-const labelCache = new Map<string, LabelInfo>()
-const label = (id: StyleId, title?: string, bpm = 85, keyName = SAMPLE_SONG.key.name, chords = SAMPLE_CHORDS): LabelInfo => {
-  const name = title ?? styleName(id)
-  const k = [id, name, bpm, keyName, chords].join('|')
-  let v = labelCache.get(k)
-  if (!v) labelCache.set(k, (v = { id, name, burned: true, keyName, chords, bpm }))
-  return v
-}
 
 const hasWebGL = () => {
   try {
@@ -33,64 +21,115 @@ const hasWebGL = () => {
     return false
   }
 }
+const short = (k: string) => k.replace('major', 'maj').replace('minor', 'min')
+const pad3 = (n: number) => String(n).padStart(3, '0')
+
+// ---------------------------------------------------------------- recording (shared by every tab)
+
+type RecKind = 'hum' | 'beatbox' | 'bass'
+
+/** Count-in + capture + analysis, with a status line the screen can show. */
+function useRecorder() {
+  const [phase, setPhase] = useState<RecordPhase | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const busy = phase !== null
+  async function record(o: { bpm: number; style: StyleId; backing?: { parts: Parts; kind: RecKind } | null }) {
+    setError(null)
+    const s = await getSession()
+    const mute = o.backing?.kind === 'beatbox' ? { drums: true } : o.backing?.kind === 'bass' ? { bass: true } : { melody: true, chords: true, bass: true }
+    try {
+      const samples = await recordTake({ session: s, bpm: o.bpm, style: o.style, backing: o.backing ? { parts: o.backing.parts, mute } : null, onPhase: setPhase })
+      return { samples, sr: s.sampleRate }
+    } catch (e) {
+      setPhase(null)
+      setError(e instanceof Error && /denied|allowed|permission/i.test(e.message) ? 'microphone blocked: allow it in the address bar' : String(e instanceof Error ? e.message : e))
+      return null
+    }
+  }
+  const status =
+    phase?.kind === 'countin' ? `count in · ${phase.beat}` : phase?.kind === 'recording' ? `● rec · bar ${phase.bar}/${BARS}` : phase?.kind === 'analyzing' ? 'listening…' : null
+  return { phase, busy, error, record, done: () => setPhase(null), status }
+}
+
+/** Decode an audio file (or the bundled sample hum) and pad it so a note at 0:00 still counts. */
+async function fileSamples(file: Blob) {
+  const s = await getSession()
+  const decoded = await s.decodeFile(file as File)
+  const pad = Math.round(GRID_MARGIN * s.sampleRate)
+  const samples = new Float32Array(decoded.length + pad)
+  samples.set(decoded, pad)
+  return { samples, sr: s.sampleRate }
+}
+const sampleHum = async () => fileSamples(await (await fetch(`${import.meta.env.BASE_URL}demo/sample-hum.mp3`)).blob())
 
 // ---------------------------------------------------------------- 01 Player
 
 const PER_PAGE = 4
 
-/** Every disc in the crate, as the desk shows them (stable objects: textures are built from them). */
-const CRATE_DISCS: DeckDisc[] = SAMPLE_CRATE.map((d) => ({ ...label(d.style, d.title, d.bpm, d.keyName, d.chords), uid: d.id }))
-const short = (k: string) => k.replace('major', 'maj').replace('minor', 'min')
-
 export function PlayerScreen() {
+  const lib = useLibrary()
   const [webgl] = useState(hasWebGL)
   const [inserted, setInserted] = useState<string | null>(null)
   const [playing, setPlaying] = useState(false)
   const [bpm, setBpm] = useState(85)
-  const [seed, setSeed] = useState(0)
   const [note, setNote] = useState<string | null>(null)
   const [page, setPage] = useState(0)
-  // faders
   const [speed, setSpeed] = useState(1)
   const [pitch, setPitch] = useState(0)
-  const [swing, setSwing] = useState<number | null>(null) // null = the style's own swing
+  const [swing, setSwing] = useState<number | null>(null)
   const [mix, setMix] = useState<Mix>({ drums: 0.8, bass: 0.8, keys: 0.8, lead: 0.8 })
   const [tone, setTone] = useState(1)
   const [space, setSpace] = useState(0.4)
-  const settings = useRef({ bpm: 85, speed: 1, pitch: 0, swing: null as number | null, mix, tone, space, seed: 0 })
-  const pages = Math.ceil(CRATE_DISCS.length / PER_PAGE)
-  const covers = useCovers()
-  const discs = useMemo(() => CRATE_DISCS.map((d) => (covers[d.uid] ? { ...d, art: covers[d.uid] } : d)), [covers])
-  const pageDiscs = discs.slice(page * PER_PAGE, page * PER_PAGE + PER_PAGE)
-  const disc = discs.find((d) => d.uid === inserted) ?? null
+  const rec = useRecorder()
 
-  // ----- audio: plays the sample tune's beat in the disc's style (your own hums arrive in Phase 3)
-  const session = useRef<AudioSession | null>(null)
+  const discs = lib.discs
+  const deck = useMemo(() => discs.map(deckDisc), [discs])
+  const pages = Math.max(1, Math.ceil(discs.length / PER_PAGE))
+  const pageNow = Math.min(page, pages - 1)
+  const pageDiscs = deck.slice(pageNow * PER_PAGE, pageNow * PER_PAGE + PER_PAGE)
+  const disc = discs.find((d) => d.id === inserted) ?? null
+  const music = useMemo(() => (disc ? discMusic(disc) : null), [disc])
+
+  // ----- audio
   const band = useRef<Band | null>(null)
-  const ensureAudio = async () => (session.current ??= await AudioSession.create())
+  const settings = useRef({ bpm, speed, pitch, swing, mix, tone, space })
+  useEffect(() => {
+    settings.current = { bpm, speed, pitch, swing, mix, tone, space }
+  })
+  const optsFor = (c: { speed: number; pitch: number; swing: number | null }) => {
+    const tapeShift = 12 * Math.log2(c.speed) // tape speed: faster and higher together
+    return { transpose: c.pitch + tapeShift, drumShift: tapeShift, swing: c.swing ?? undefined }
+  }
   const stop = () => {
     band.current?.dispose()
     band.current = null
     setPlaying(false)
   }
-  const play = async (style: StyleId) => {
-    const a = await ensureAudio()
+  const starts = useRef(0)
+  const play = async (d: Disc) => {
+    await getSession()
     band.current?.dispose()
-    const b = await Band.create(style)
+    const b = await Band.create(d.style)
     band.current = b
     const c = settings.current
     b.setMix(c.mix)
     b.setTone(c.tone)
     b.setSpace(c.space)
-    void a
     starts.current++
-    b.startLoop(partsFor(style, c.seed), { bpm: c.bpm * c.speed, bars: 4 }, optsFor(c))
+    b.startLoop(discMusic(d).parts, { bpm: c.bpm * c.speed, bars: BARS }, optsFor(c))
     setPlaying(true)
   }
   useEffect(() => () => stop(), []) // leaving the tab stops the music
+  useEffect(() => band.current?.setMix(mix), [mix])
+  useEffect(() => band.current?.setTone(tone), [tone])
+  useEffect(() => band.current?.setSpace(space), [space])
+  useEffect(() => band.current?.update({ bpm: bpm * speed, opts: optsFor({ speed, pitch, swing }) }), [bpm, speed, pitch, swing])
+  // the disc itself changed (e.g. new groove): swap the parts on the next step
+  useEffect(() => {
+    if (disc) band.current?.update({ parts: discMusic(disc).parts })
+  }, [disc])
 
-  // dev-only test hook: is the transport running, at what tempo, and how many times did we (re)start?
-  const starts = useRef(0)
+  // dev-only test hook
   useEffect(() => {
     if (!import.meta.env.DEV) return
     ;(window as unknown as { __player: object }).__player = {
@@ -100,77 +139,77 @@ export function PlayerScreen() {
     }
   }, [])
 
-  // tape speed: faster and higher together, like a real deck
-  const optsFor = (c: { speed: number; pitch: number; swing: number | null }) => {
-    const tapeShift = 12 * Math.log2(c.speed)
-    return { transpose: c.pitch + tapeShift, drumShift: tapeShift, swing: c.swing ?? undefined }
-  }
-  const partsFor = (style: StyleId, seed: number) => {
-    const beat = sampleBeat(style, seed)
-    return { drums: beat.drums, bass: beat.bass, melody: SAMPLE_SONG.melody, chords: beat.chords }
-  }
-
-  // re-start at the new tempo / groove while playing (debounced for knob turns)
-  useEffect(() => {
-    settings.current = { bpm, speed, pitch, swing, mix, tone, space, seed }
-  })
-  // live controls: no restart needed
-  useEffect(() => band.current?.setMix(mix), [mix])
-  useEffect(() => band.current?.setTone(tone), [tone])
-  useEffect(() => band.current?.setSpace(space), [space])
-  // timing, pitch and groove change while it plays: the tempo glides, the rest lands on the next note
-  useEffect(() => band.current?.update({ bpm: bpm * speed, opts: optsFor({ speed, pitch, swing }) }), [bpm, speed, pitch, swing])
-  useEffect(() => {
-    if (disc) band.current?.update({ parts: partsFor(disc.id, seed) })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [seed])
-
+  // ----- machine actions
   const onInsert = (uid: string) => {
+    if (rec.busy) return
     stop()
     setInserted(uid)
-    const d = CRATE_DISCS.find((x) => x.uid === uid)
+    setCurrent(uid)
+    const d = getLibrary().discs.find((x) => x.id === uid) // live list: may be a disc burned a moment ago
     if (d) {
-      setBpm(d.bpm) // each disc remembers its tempo
+      setBpm(d.bpm)
       settings.current.bpm = d.bpm
     }
     setNote(null)
-    void ensureAudio() // unlock audio during the gesture; playback starts when the disc lands
+    void getSession() // unlock audio during the gesture; playback starts when the disc lands
   }
   const onSeated = (uid: string) => {
-    const d = CRATE_DISCS.find((x) => x.uid === uid)
-    if (d) void play(d.id)
+    const d = getLibrary().discs.find((x) => x.id === uid)
+    if (d) void play(d)
   }
   const onEject = () => {
     stop()
-    // the disc goes home: show the page it lives on
-    const i = CRATE_DISCS.findIndex((d) => d.uid === inserted)
+    const i = discs.findIndex((d) => d.id === inserted)
     if (i >= 0) setPage(Math.floor(i / PER_PAGE))
     setInserted(null)
   }
   const onTogglePlay = () => {
     if (!disc) return setNote('drop a disc in first')
     if (playing) stop()
-    else void play(disc.id)
+    else void play(disc)
   }
   const onShuffle = () => {
-    if (disc?.id === 'trap') return setNote('trap uses one fixed groove')
-    setSeed((x) => x + 1)
+    if (!disc) return
+    if (disc.style === 'trap') return setNote('trap uses one fixed groove')
+    void updateDisc(disc.id, { seed: disc.seed + 1 })
   }
-  const onBpm = (v: number) => setBpm(v)
 
-  // Keyboard: 1–4 put that slot's disc in, Space plays/pauses, E ejects, ←/→ turn the page.
+  /** A hum becomes a new disc, which lands in the tray, drops into the HB-1 and plays. */
+  const burnAndPlay = async (got: { samples: Float32Array; sr: number } | null, tempo: number) => {
+    if (!got) return rec.done()
+    const made = await burnHum(got.samples, got.sr, GRID_MARGIN, { bpm: tempo, style: disc?.style ?? 'lofi' })
+    rec.done()
+    if (!made) return setNote('nothing heard')
+    setPage(0)
+    setInserted(null)
+    setTimeout(() => onInsert(made.id), 400) // let the new disc land in the tray first
+  }
+  const onRecord = async () => {
+    if (rec.busy) return
+    stop()
+    const tempo = bpm
+    const got = await rec.record({ bpm: tempo, style: disc?.style ?? 'lofi', backing: music ? { parts: music.parts, kind: 'hum' } : null })
+    await burnAndPlay(got, tempo)
+  }
+  const onSample = async () => {
+    stop()
+    await burnAndPlay(await sampleHum(), 90) // the bundled hum was sung at 90 BPM
+  }
+
+  // keyboard: 1–4 insert, Space play/pause, R record, E eject, ←/→ pages
   const keys = useRef<(e: KeyboardEvent) => void>(() => {})
   useEffect(() => {
     keys.current = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, button, [contenteditable]')) return
+      if (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, button, [contenteditable], [role=slider]')) return
       const n = Number(e.key)
       if (n >= 1 && n <= pageDiscs.length) onInsert(pageDiscs[n - 1].uid)
       else if (e.key === ' ') {
         e.preventDefault()
         onTogglePlay()
-      } else if (e.key === 'e' || e.key === 'E') onEject()
-      else if (e.key === 'ArrowRight') setPage((x) => Math.min(pages - 1, x + 1))
-      else if (e.key === 'ArrowLeft') setPage((x) => Math.max(0, x - 1))
+      } else if (e.key === 'r' || e.key === 'R') void onRecord()
+      else if (e.key === 'e' || e.key === 'E') onEject()
+      else if (e.key === 'ArrowRight') setPage(Math.min(pages - 1, pageNow + 1))
+      else if (e.key === 'ArrowLeft') setPage(Math.max(0, pageNow - 1))
     }
   })
   useEffect(() => {
@@ -179,11 +218,21 @@ export function PlayerScreen() {
     return () => removeEventListener('keydown', on)
   }, [])
 
-  const lcd: [string, string] = disc
-    ? playing
-      ? [disc.name.toUpperCase().slice(0, 12), `${styleName(disc.id).toUpperCase()} ${String(bpm).padStart(3, '0')}`]
-      : ['READY', disc.name.toUpperCase().slice(0, 14)]
-    : [note === 'rec' ? 'REC SOON' : 'NO DISC', note === 'rec' ? 'RECORDING: PHASE 3' : 'DROP A CD IN']
+  const lcd: [string, string] = rec.phase
+    ? rec.phase.kind === 'countin'
+      ? ['REC', `COUNT IN · ${rec.phase.beat}`]
+      : rec.phase.kind === 'recording'
+        ? ['● REC', `BAR ${rec.phase.bar}/${BARS} · HUM`]
+        : ['BURNING', 'LISTENING…']
+    : disc
+      ? playing
+        ? [disc.title.toUpperCase().slice(0, 12), `${styleName(disc.style).toUpperCase()} ${pad3(bpm)}`]
+        : ['READY', disc.title.toUpperCase().slice(0, 14)]
+      : note
+        ? ['HB-1', note.toUpperCase().slice(0, 18)]
+        : ['NO DISC', 'DROP A CD · R TO HUM']
+
+  if (!lib.ready) return <p className="label">loading your crate…</p>
 
   return (
     <div className="grid gap-x-6 lg:grid-cols-12">
@@ -195,9 +244,9 @@ export function PlayerScreen() {
           {webgl ? (
             <Suspense fallback={<div className="label grid h-full place-items-center">loading machine…</div>}>
               <Machine3D
-                discs={discs}
+                discs={deck}
                 inserted={inserted}
-                page={page}
+                page={pageNow}
                 perPage={PER_PAGE}
                 playing={playing}
                 bpm={bpm}
@@ -207,13 +256,13 @@ export function PlayerScreen() {
                 onEject={onEject}
                 onTogglePlay={onTogglePlay}
                 onShuffle={onShuffle}
-                onRecord={() => setNote('rec')}
-                onBpm={onBpm}
+                onRecord={() => void onRecord()}
+                onBpm={setBpm}
               />
             </Suspense>
           ) : (
             <div className="flex h-full flex-wrap items-center justify-center gap-6">
-              {discs.map((d) => (
+              {pageDiscs.map((d) => (
                 <button key={d.uid} onClick={() => (inserted === d.uid ? onTogglePlay() : (onInsert(d.uid), onSeated(d.uid)))} aria-label={`Play ${d.name}`}>
                   <DiscArt info={d} size={130} />
                 </button>
@@ -221,23 +270,21 @@ export function PlayerScreen() {
             </div>
           )}
         </div>
-        {/* crate pages */}
         <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2" role="group" aria-label="Crate pages">
-            <Key label="Previous page" onClick={() => setPage((x) => Math.max(0, x - 1))}>
+            <Key label="Previous page" onClick={() => setPage(Math.max(0, pageNow - 1))}>
               ‹
             </Key>
             <span className="label min-w-24 text-center tabular-nums" aria-live="polite">
-              page {String(page + 1).padStart(2, '0')} / {String(pages).padStart(2, '0')}
+              page {String(pageNow + 1).padStart(2, '0')} / {String(pages).padStart(2, '0')}
             </span>
-            <Key label="Next page" onClick={() => setPage((x) => Math.min(pages - 1, x + 1))}>
+            <Key label="Next page" onClick={() => setPage(Math.min(pages - 1, pageNow + 1))}>
               ›
             </Key>
           </div>
-          <p className="label">drag a disc onto the machine · 1–4 insert · space play · e eject · ← → pages</p>
+          <p className="label">drag a disc onto the machine · r hum · 1–4 insert · space play · e eject · ← → pages</p>
         </div>
-        {/* screen readers: the same discs as a list */}
-        <ul className="sr-only" aria-label={`Crate, page ${page + 1} of ${pages}`}>
+        <ul className="sr-only" aria-label={`Crate, page ${pageNow + 1} of ${pages}`}>
           {pageDiscs.map((d, i) => (
             <li key={d.uid}>
               <button onClick={() => (inserted === d.uid ? onEject() : onInsert(d.uid))} aria-pressed={inserted === d.uid}>
@@ -249,28 +296,38 @@ export function PlayerScreen() {
       </section>
 
       <aside className="border-t border-ink pt-4 lg:col-span-3 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-3">
-        <Fig n="03">{disc ? `now: ${disc.name}` : 'spec'}</Fig>
+        <Fig n="03">{disc ? `now: ${disc.title}` : 'spec'}</Fig>
         <div className="mt-4 flex items-end gap-2">
-          <span className="display text-[108px] tabular-nums">{String(bpm).padStart(3, '0')}</span>
+          <span className="display text-[108px] tabular-nums">{pad3(bpm)}</span>
           <span className="label mb-3">bpm</span>
         </div>
-        <div className="display mt-3 text-[52px]">{short(disc?.keyName ?? SAMPLE_SONG.key.name)}</div>
-        <p className="mt-2 text-[15px]">{disc?.chords ?? SAMPLE_CHORDS}</p>
-        <p className="label mt-1">{disc ? styleName(disc.id) : 'no disc in'}</p>
+        <div className="display mt-3 text-[52px]">{music ? short(music.key.name) : '—'}</div>
+        <p className="mt-2 text-[15px] normal-case">{music?.chords ?? 'drop a disc in, or hum a new one'}</p>
+        <p className="label mt-1">{disc ? styleName(disc.style) : 'no disc in'}</p>
+
+        <div className="mt-5 flex flex-wrap gap-2">
+          <Key signal onClick={() => void onRecord()}>
+            {rec.status ?? '● hum a new disc'}
+          </Key>
+          {!rec.busy && <Key onClick={() => void onSample()}>no mic? sample hum</Key>}
+        </div>
+        <p role="status" className={cx('label mt-2', rec.error ? 'text-signal' : 'text-ink')}>
+          {rec.error ?? (note === 'nothing heard' ? 'nothing heard: hum a little louder, closer to the mic' : '')}
+        </p>
 
         <Fig n="04" className="mt-8">
           transport
         </Fig>
         <div className="mt-3 grid grid-cols-4 gap-1 border-y border-ink py-4">
-          <Fader label="bpm" value={bpm} min={60} max={140} defaultValue={disc?.bpm ?? 85} onChange={setBpm} format={(v) => String(v).padStart(3, '0')} />
+          <Fader label="bpm" value={bpm} min={60} max={140} defaultValue={disc?.bpm ?? 85} onChange={setBpm} format={pad3} />
           <Fader label="speed" value={speed} min={0.5} max={1.5} step={0.01} defaultValue={1} onChange={setSpeed} format={(v) => `${v.toFixed(2)}×`} />
           <Fader label="pitch" value={pitch} min={-12} max={12} defaultValue={0} onChange={setPitch} format={(v) => (v > 0 ? `+${v}` : String(v))} />
           <Fader
             label="swing"
-            value={Math.round((swing ?? (disc ? styleInfo(disc.id).swing : 0)) * 100)}
+            value={Math.round((swing ?? (disc ? styleInfo(disc.style).swing : 0)) * 100)}
             min={0}
             max={50}
-            defaultValue={Math.round((disc ? styleInfo(disc.id).swing : 0) * 100)}
+            defaultValue={Math.round((disc ? styleInfo(disc.style).swing : 0) * 100)}
             onChange={(v) => setSwing(v / 100)}
             format={(v) => `${v}%`}
           />
@@ -288,14 +345,13 @@ export function PlayerScreen() {
               ['lead', 'tune'],
             ] as const
           ).map(([k, name]) => (
-            <Fader key={k} label={name} value={Math.round(mix[k] * 100)} min={0} max={100} defaultValue={80} onChange={(v) => setMix((m) => ({ ...m, [k]: v / 100 }))} format={(v) => String(v)} />
+            <Fader key={k} label={name} value={Math.round(mix[k] * 100)} min={0} max={100} defaultValue={80} onChange={(v) => setMix((m) => ({ ...m, [k]: v / 100 }))} />
           ))}
         </div>
         <div className="mt-4 space-y-1">
-          <Fader horizontal label="tone" value={Math.round(tone * 100)} min={0} max={100} defaultValue={100} onChange={(v) => setTone(v / 100)} format={(v) => String(v)} />
-          <Fader horizontal label="space" value={Math.round(space * 100)} min={0} max={100} defaultValue={40} onChange={(v) => setSpace(v / 100)} format={(v) => String(v)} />
+          <Fader horizontal label="tone" value={Math.round(tone * 100)} min={0} max={100} defaultValue={100} onChange={(v) => setTone(v / 100)} />
+          <Fader horizontal label="space" value={Math.round(space * 100)} min={0} max={100} defaultValue={40} onChange={(v) => setSpace(v / 100)} />
         </div>
-
       </aside>
     </div>
   )
@@ -304,59 +360,74 @@ export function PlayerScreen() {
 // ---------------------------------------------------------------- 02 Crate
 
 export function CrateScreen() {
+  const lib = useLibrary()
   const [list, setList] = useState<string>('all')
-  const [editing, setEditing] = useState<string | null>(null)
-  const covers = useCovers()
-  const all = CRATE_DISCS.map((d) => (covers[d.uid] ? { ...d, art: covers[d.uid] } : d))
-  const discs = list === 'all' ? all : all.filter((d) => SAMPLE_CRATE.find((c) => c.id === d.uid)!.playlists.includes(list))
-  const current = all.find((d) => d.uid === editing)
+  const [open, setOpen] = useState<string | null>(null)
+  const [newList, setNewList] = useState('')
+  const discs = list === 'all' ? lib.discs : lib.discs.filter((d) => d.playlists.includes(list))
+  const current = lib.discs.find((d) => d.id === open)
+  if (!lib.ready) return <p className="label">loading your crate…</p>
   return (
     <div className="space-y-10">
       <div className="grid gap-x-6 lg:grid-cols-12">
         <nav aria-label="Playlists" className="lg:col-span-3">
           <Fig n="05">playlists</Fig>
           <ul className="mt-3 flex gap-2 overflow-x-auto border-ink pb-2 lg:block lg:border-t lg:pb-0">
-            {['all', ...SAMPLE_PLAYLISTS].map((p) => {
-              const count = p === 'all' ? SAMPLE_CRATE.length : SAMPLE_CRATE.filter((d) => d.playlists.includes(p)).length
-              const on = list === p
+            {[{ id: 'all', name: 'all discs' }, ...lib.playlists].map((p) => {
+              const count = p.id === 'all' ? lib.discs.length : lib.discs.filter((d) => d.playlists.includes(p.id)).length
+              const on = list === p.id
               return (
-                <li key={p} className="shrink-0">
+                <li key={p.id} className="group relative shrink-0">
                   <button
-                    onClick={() => setList(p)}
+                    onClick={() => setList(p.id)}
                     aria-pressed={on}
-                    className={cx(
-                      'key flex min-h-12 w-full items-center justify-between gap-6 border border-ink px-3 text-left uppercase tracking-[0.1em] lg:border-0 lg:border-b',
-                      on ? 'bg-ink text-ground' : 'hover:bg-panel',
-                    )}
+                    className={cx('key flex min-h-12 w-full items-center justify-between gap-6 border border-ink px-3 text-left uppercase tracking-[0.1em] lg:border-0 lg:border-b', on ? 'bg-ink text-ground' : 'hover:bg-panel')}
                   >
-                    <span className="text-[12px]">{p === 'all' ? 'all discs' : p}</span>
+                    <span className="text-[12px]">{p.name}</span>
                     <span className="text-[12px] tabular-nums">{count}</span>
                   </button>
+                  {p.id !== 'all' && (
+                    <button
+                      aria-label={`Delete playlist ${p.name}`}
+                      onClick={() => {
+                        if (list === p.id) setList('all')
+                        void deletePlaylist(p.id)
+                      }}
+                      className="key absolute right-9 top-1/2 hidden min-h-8 -translate-y-1/2 px-2 text-[12px] text-ink-3 hover:text-ink focus-visible:block lg:group-hover:block"
+                    >
+                      ✕
+                    </button>
+                  )}
                 </li>
               )
             })}
           </ul>
-          <Key className="mt-3 hidden lg:inline-flex">+ new playlist</Key>
+          <form
+            className="mt-3 flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (newList.trim()) void createPlaylist(newList).then((p) => setList(p.id))
+              setNewList('')
+            }}
+          >
+            <input value={newList} onChange={(e) => setNewList(e.target.value)} placeholder="new playlist" aria-label="New playlist name" className="min-h-11 min-w-0 flex-1 border border-ink bg-panel px-3 text-[13px] lowercase" />
+            <Key>+ add</Key>
+          </form>
         </nav>
 
         <section className="mt-6 lg:col-span-9 lg:mt-0" aria-label="Discs">
-          <div className="flex items-center justify-between">
-            <Fig n="06">
-              crate · {discs.length} discs · tap one to design its cover
-            </Fig>
-            <SampleTag />
-          </div>
+          <Fig n="06">crate · {discs.length} discs · tap one to rename it, file it, or draw its cover</Fig>
+          {discs.length === 0 && <p className="mt-6 text-[14px] text-ink-2">No discs here yet. Hum one on the Player (press R), or add discs to this playlist.</p>}
           <div className="mt-5 grid grid-cols-2 gap-x-5 gap-y-8 sm:grid-cols-3 xl:grid-cols-4">
             {discs.map((d) => (
-              <button key={d.uid} onClick={() => setEditing(d.uid)} className="key group text-left" aria-label={`Design the cover for ${d.name}`} aria-pressed={editing === d.uid}>
+              <button key={d.id} onClick={() => setOpen(d.id)} className="key group text-left" aria-label={`Edit ${d.title}`} aria-pressed={open === d.id}>
                 <div className="relative transition-transform duration-200 ease-out group-hover:-translate-y-0.5">
-                  <DiscArt info={d} size="fill" className="w-full max-w-[168px]" />
-                  <span className="label absolute bottom-1 right-1 border border-ink bg-panel px-1.5 py-0.5 text-ink opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">✎ cover</span>
+                  <DiscArt info={deckDisc(d)} size="fill" className="w-full max-w-[168px]" />
                 </div>
-                <p className="mt-3 text-[14px]">{d.name}</p>
+                <p className="mt-3 text-[14px]">{d.title}</p>
                 <p className="label">
-                  {styleName(d.id)} · {d.bpm} · {d.keyName}
-                  {d.art ? ' · custom' : ''}
+                  {styleName(d.style)} · {d.bpm} · {deckDisc(d).keyName}
+                  {d.sample ? ' · sample' : ''}
                 </p>
               </button>
             ))}
@@ -365,16 +436,48 @@ export function CrateScreen() {
       </div>
 
       {current && (
-        <CoverEditor
-          key={current.uid}
-          info={current}
-          initial={covers[current.uid] ?? null}
-          onSave={(url) => {
-            setCover(current.uid, url)
-            setEditing(null)
-          }}
-          onClose={() => setEditing(null)}
-        />
+        <div className="space-y-6">
+          <section aria-label={`Disc ${current.title}`} className="flex flex-wrap items-end gap-x-8 gap-y-4 border-t border-ink pt-5">
+            <label className="min-w-64 flex-1">
+              <span className="label">title</span>
+              <input
+                key={current.id}
+                defaultValue={current.title}
+                onBlur={(e) => e.target.value.trim() && void updateDisc(current.id, { title: e.target.value.trim() })}
+                onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                className="display mt-1 block w-full border-b border-ink bg-transparent text-[44px] normal-case outline-none"
+              />
+            </label>
+            <div>
+              <span className="label">playlists</span>
+              <div className="mt-1 flex flex-wrap gap-2">
+                {lib.playlists.map((p) => (
+                  <Key key={p.id} pressed={current.playlists.includes(p.id)} onClick={() => void togglePlaylist(current.id, p.id)}>
+                    {p.name}
+                  </Key>
+                ))}
+              </div>
+            </div>
+            <Key
+              onClick={() => {
+                setOpen(null)
+                void deleteDisc(current.id)
+              }}
+            >
+              delete disc
+            </Key>
+          </section>
+          <CoverEditor
+            key={current.id}
+            info={deckDisc(current)}
+            initial={current.art ?? null}
+            onSave={(url) => {
+              void updateDisc(current.id, { art: url ?? undefined })
+              setOpen(null)
+            }}
+            onClose={() => setOpen(null)}
+          />
+        </div>
       )}
     </div>
   )
@@ -383,42 +486,120 @@ export function CrateScreen() {
 // ---------------------------------------------------------------- 03 Recordings
 
 export function RecordingsScreen() {
+  const lib = useLibrary()
+  const rec = useRecorder()
+  const [kind, setKind] = useState<'all' | RecKind>('all')
+  const [playingId, setPlayingId] = useState<string | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+  const audio = useRef<HTMLAudioElement | null>(null)
+  const file = useRef<HTMLInputElement>(null)
+  const current = lib.discs.find((d) => d.id === lib.current) ?? null
+  const takes = kind === 'all' ? lib.takes : lib.takes.filter((t) => t.kind === kind)
+
+  useEffect(() => () => audio.current?.pause(), [])
+  const toggle = async (t: Take) => {
+    audio.current?.pause()
+    if (playingId === t.id) return setPlayingId(null)
+    const blob = await takeAudio(t.id)
+    if (!blob) return
+    const a = new Audio(URL.createObjectURL(blob))
+    audio.current = a
+    a.onended = () => setPlayingId(null)
+    setPlayingId(t.id)
+    void a.play()
+  }
+  const recordHum = async () => {
+    if (rec.busy) return
+    const got = await rec.record({ bpm: 85, style: 'lofi' })
+    if (got) {
+      const d = await burnHum(got.samples, got.sr, GRID_MARGIN, { bpm: 85, style: 'lofi' })
+      setMsg(d ? `burned “${d.title}” · it's in your crate` : 'nothing heard: try a little louder')
+    }
+    rec.done()
+  }
+  const importFile = async (f: File) => {
+    const got = await fileSamples(f)
+    const d = await burnHum(got.samples, got.sr, GRID_MARGIN, { bpm: 85, style: 'lofi', title: f.name.replace(/\.[^.]+$/, '').toLowerCase() })
+    setMsg(d ? `imported “${d.title}” · it's in your crate` : 'no notes found in that file')
+  }
+  const use = async (t: Take) => {
+    if (t.kind === 'hum' && t.notes) {
+      const d = await burnNotes(t.notes, { bpm: t.bpm ?? 85, style: 'lofi', title: t.title, takeId: t.id })
+      return setMsg(`burned “${d.title}” · it's in your crate`)
+    }
+    if (!current) return setMsg('put a disc in the HB-1 first: this part goes onto that disc')
+    if (t.kind === 'beatbox' && t.hits) await updateDisc(current.id, { drums: t.hits })
+    if (t.kind === 'bass' && t.notes) await updateDisc(current.id, { bass: t.notes })
+    setMsg(`“${current.title}” now uses this ${t.kind === 'beatbox' ? 'beat' : 'bass line'}`)
+  }
+
+  if (!lib.ready) return <p className="label">loading…</p>
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Fig n="07">your audio · raw takes, kept on this device</Fig>
         <div className="flex flex-wrap gap-2">
-          <Key signal>● record</Key>
-          <Key>import file</Key>
-          <Key>filter: all</Key>
+          <Key signal onClick={() => void recordHum()}>
+            {rec.status ?? '● record a hum'}
+          </Key>
+          <Key onClick={() => file.current?.click()}>import file</Key>
+          <input
+            ref={file}
+            type="file"
+            accept="audio/*"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) void importFile(f)
+              e.target.value = ''
+            }}
+          />
+          {(['all', 'hum', 'beatbox', 'bass'] as const).map((k) => (
+            <Key key={k} pressed={kind === k} onClick={() => setKind(k)}>
+              {k}
+            </Key>
+          ))}
         </div>
       </div>
-      <div className="mt-2 flex justify-end">
-        <SampleTag />
-      </div>
-      <ul className="mt-3 border-t border-ink">
-        {SAMPLE_TAKES.map((t) => (
-          <li key={t.id} className="grid items-center gap-x-5 gap-y-2 border-b border-ink py-3 md:grid-cols-[44px_200px_1fr_150px_auto]">
-            <Key label={`Play ${t.title}`} className="!size-11 !rounded-full !px-0">
-              ▶
-            </Key>
-            <div>
-              <p className="text-[14px]">{t.title}</p>
-              <p className="label">
-                {t.kind} · 0:{String(t.seconds).padStart(2, '0')} · {t.when}
-              </p>
-            </div>
-            <Waveform seed={t.seed} />
-            <p className="label">{t.summary}</p>
-            <div className="flex flex-wrap gap-2">
-              <Key>{t.kind === 'hum' ? 'burn → disc' : t.kind === 'beatbox' ? 'use as drums' : 'use as bass'}</Key>
-              <Key>rename</Key>
-              <Key label={`Delete ${t.title}`}>✕</Key>
-            </div>
-          </li>
-        ))}
-      </ul>
-      <p className="label mt-4">every take is saved · nothing leaves your device unless you export it</p>
+      {(msg || rec.error) && (
+        <p role="status" className="label mt-3 text-ink">
+          {rec.error ?? msg}
+        </p>
+      )}
+      {takes.length === 0 ? (
+        <p className="mt-8 max-w-prose text-[14px] text-ink-2">No takes yet. Record a hum here or on the Player (press R). Beatbox and bass takes are recorded from the Studio, onto the disc you're working on.</p>
+      ) : (
+        <ul className="mt-4 border-t border-ink">
+          {takes.map((t) => (
+            <li key={t.id} className="grid items-center gap-x-5 gap-y-2 border-b border-ink py-3 md:grid-cols-[44px_220px_1fr_160px_auto]">
+              <Key label={playingId === t.id ? `Stop ${t.title}` : `Play ${t.title}`} className="!size-11 !rounded-full !px-0" onClick={() => void toggle(t)}>
+                {playingId === t.id ? '■' : '▶'}
+              </Key>
+              <div>
+                <input
+                  defaultValue={t.title}
+                  aria-label="Take name"
+                  onBlur={(e) => e.target.value.trim() && void updateTake(t.id, { title: e.target.value.trim() })}
+                  onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                  className="w-full bg-transparent text-[14px] outline-none focus:border-b focus:border-ink"
+                />
+                <p className="label">
+                  {t.kind} · 0:{String(t.seconds).padStart(2, '0')} · {new Date(t.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                </p>
+              </div>
+              <Waveform peaks={t.peaks} />
+              <p className="label">{t.summary}</p>
+              <div className="flex flex-wrap gap-2">
+                <Key onClick={() => void use(t)}>{t.kind === 'hum' ? 'burn → disc' : t.kind === 'beatbox' ? 'use as drums' : 'use as bass'}</Key>
+                <Key label={`Delete ${t.title}`} onClick={() => void deleteTake(t.id)}>
+                  ✕
+                </Key>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="label mt-4">every take is saved in this browser · nothing leaves your device</p>
     </div>
   )
 }
@@ -426,30 +607,102 @@ export function RecordingsScreen() {
 // ---------------------------------------------------------------- 04 Studio
 
 export function StudioScreen() {
-  const [style, setStyle] = useState<StyleId>('lofi')
-  const beat = sampleBeat(style)
-  const rows: { name: string; sub: string; body: React.ReactNode; actions: string[] }[] = [
-    { name: 'tune', sub: 'your hum', body: <PianoRoll notes={SAMPLE_SONG.melody} grid={SAMPLE_GRID} className="h-24" />, actions: ['mute', 're-hum'] },
-    { name: 'drums', sub: 'real drummers', body: <DrumGrid hits={beat.drums} grid={SAMPLE_GRID} />, actions: ['mute', 'beatbox'] },
-    { name: 'bass', sub: 'follows chords', body: <PianoRoll notes={beat.bass} grid={SAMPLE_GRID} className="h-20" />, actions: ['mute', 'hum bass'] },
-    { name: 'chords', sub: 'from your tune', body: <p className="display text-[44px] normal-case">{SAMPLE_SONG.chords.map((c) => c.name).join(' · ')}</p>, actions: ['mute'] },
+  const lib = useLibrary()
+  const rec = useRecorder()
+  const disc = lib.discs.find((d) => d.id === lib.current) ?? lib.discs[0] ?? null
+  const music = useMemo(() => (disc ? discMusic(disc) : null), [disc])
+  const [playing, setPlaying] = useState(false)
+  const band = useRef<Band | null>(null)
+  const stop = () => {
+    band.current?.dispose()
+    band.current = null
+    setPlaying(false)
+  }
+  useEffect(() => () => stop(), [])
+  const audition = async () => {
+    if (!disc || !music) return
+    if (playing) return stop()
+    await getSession()
+    band.current?.dispose()
+    const b = await Band.create(disc.style)
+    band.current = b
+    b.startLoop(music.parts, { bpm: disc.bpm, bars: BARS })
+    setPlaying(true)
+  }
+  // edits land while it plays
+  useEffect(() => {
+    if (music) band.current?.update({ parts: music.parts })
+  }, [music])
+
+  const redo = async (kind: RecKind) => {
+    if (!disc || !music || rec.busy) return
+    stop()
+    const got = await rec.record({ bpm: disc.bpm, style: disc.style, backing: { parts: music.parts, kind } })
+    if (got) {
+      if (kind === 'hum') {
+        const d = await burnHum(got.samples, got.sr, GRID_MARGIN, { bpm: disc.bpm, style: disc.style, title: `${disc.title} re-hum` })
+        if (d) {
+          await updateDisc(disc.id, { melody: d.melody })
+          await deleteDisc(d.id) // keep the take, fold the new tune into this disc
+        }
+      } else if (kind === 'beatbox') await keepBeatbox(got.samples, got.sr, GRID_MARGIN, disc.bpm, disc.id)
+      else await keepBass(got.samples, got.sr, GRID_MARGIN, disc.bpm, disc.id)
+    }
+    rec.done()
+  }
+
+  if (!lib.ready) return <p className="label">loading…</p>
+  if (!disc || !music) return <p className="max-w-prose text-[14px] text-ink-2">No discs yet. Hum one on the Player (press R) and it shows up here to edit.</p>
+
+  const grid = { bpm: disc.bpm, bars: BARS }
+  const rows: { name: string; sub: string; body: React.ReactNode; actions: React.ReactNode }[] = [
+    { name: 'tune', sub: 'your hum', body: <PianoRoll notes={music.parts.melody} grid={grid} className="h-24" />, actions: <Key onClick={() => void redo('hum')}>re-hum</Key> },
+    {
+      name: 'drums',
+      sub: disc.drums?.length ? 'your beatbox' : 'real drummers',
+      body: <DrumGrid hits={music.parts.drums} grid={grid} />,
+      actions: (
+        <>
+          <Key onClick={() => void redo('beatbox')}>beatbox</Key>
+          {disc.drums?.length ? <Key onClick={() => void updateDisc(disc.id, { drums: undefined })}>auto</Key> : null}
+        </>
+      ),
+    },
+    {
+      name: 'bass',
+      sub: disc.bass?.length ? 'your bass line' : 'follows chords',
+      body: <PianoRoll notes={music.parts.bass} grid={grid} className="h-20" />,
+      actions: (
+        <>
+          <Key onClick={() => void redo('bass')}>hum bass</Key>
+          {disc.bass?.length ? <Key onClick={() => void updateDisc(disc.id, { bass: undefined })}>auto</Key> : null}
+        </>
+      ),
+    },
+    { name: 'chords', sub: 'from your tune', body: <p className="display text-[44px] normal-case">{music.chords.replaceAll(' – ', ' · ')}</p>, actions: null },
   ]
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Fig n="08">studio · editing: night bus</Fig>
+        <Fig n="08">studio · editing: {disc.title}</Fig>
         <div className="flex flex-wrap gap-2">
+          <Key onClick={() => void audition()} label={playing ? 'Stop' : 'Play'}>
+            {playing ? '■ stop' : '▶ play'}
+          </Key>
           {STYLES.map((s) => (
-            <Key key={s.id} pressed={style === s.id} onClick={() => setStyle(s.id)}>
+            <Key key={s.id} pressed={disc.style === s.id} onClick={() => void updateDisc(disc.id, { style: s.id })}>
               {s.name}
             </Key>
           ))}
-          <Key>new groove</Key>
-          <Key>export wav</Key>
-          <Key>export midi</Key>
-          <Key signal>produce (ai)</Key>
+          <Key onClick={() => void updateDisc(disc.id, { seed: disc.seed + 1 })}>new groove</Key>
+          <Key onClick={() => download(partsToMidi(music.parts, disc.bpm), `${disc.title}.mid`)}>export midi</Key>
         </div>
       </div>
+      {(rec.status || rec.error) && (
+        <p role="status" className="label mt-3 text-signal">
+          {rec.error ?? rec.status}
+        </p>
+      )}
       <div className="mt-4 border-t border-ink">
         {rows.map((r) => (
           <div key={r.name} className="grid items-center gap-x-6 gap-y-3 border-b border-ink py-4 md:grid-cols-[140px_1fr_auto]">
@@ -458,19 +711,15 @@ export function StudioScreen() {
               <p className="label">{r.sub}</p>
             </div>
             <div className="min-w-0">{r.body}</div>
-            <div className="flex gap-2">
-              {r.actions.map((a) => (
-                <Key key={a}>{a}</Key>
-              ))}
-            </div>
+            <div className="flex gap-2">{r.actions}</div>
           </div>
         ))}
       </div>
       <div className="mt-6 flex flex-wrap gap-x-14 gap-y-4">
         {[
-          ['tempo', '085'],
-          ['key', SAMPLE_SONG.key.name.replace('major', 'maj').replace('minor', 'min')],
-          ['style', styleName(style)],
+          ['tempo', pad3(disc.bpm)],
+          ['key', short(music.key.name)],
+          ['style', styleName(disc.style)],
         ].map(([k, v]) => (
           <div key={k}>
             <p className="label">{k}</p>
@@ -478,6 +727,7 @@ export function StudioScreen() {
           </div>
         ))}
       </div>
+      <p className="label mt-6">re-hum, beatbox and bass record over the rest of the disc · style and groove changes save to the disc</p>
     </div>
   )
 }
@@ -490,9 +740,9 @@ export function SettingsScreen() {
       <Fig n="09">settings</Fig>
       <dl className="mt-4 border-t border-ink">
         {[
-          ['microphone', 'default input · tap to change'],
-          ['latency', 'auto · 15 ms · calibrate'],
-          ['storage', 'everything stays in this browser'],
+          ['microphone', 'default input · your browser asks the first time'],
+          ['latency', 'auto-compensated'],
+          ['storage', 'discs, takes, playlists and covers stay in this browser'],
         ].map(([k, v]) => (
           <div key={k} className="grid min-h-14 grid-cols-[160px_1fr] items-center border-b border-ink">
             <dt className="label">{k}</dt>

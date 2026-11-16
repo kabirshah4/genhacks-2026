@@ -4,6 +4,10 @@
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import { CrateScreen, PlayerScreen, RecordingsScreen, SettingsScreen, StudioScreen } from '@/ui/screens.tsx'
 import { cx } from '@/ui/parts.tsx'
+import { loadLibrary } from '@/store/library.ts'
+import { starterDiscs } from '@/store/music.ts'
+
+void loadLibrary(starterDiscs) // open the saved library as early as possible
 
 const TABS = [
   { id: 'player', n: '01', name: 'Player', Screen: PlayerScreen },
@@ -53,7 +57,7 @@ export default function App() {
           <h1 className="display text-[56px] sm:text-[104px]">HB-1</h1>
           <div className="mb-2 hidden text-right sm:block">
             <p className="label">murmur · hum-to-beat machine</p>
-            <p className="label text-ink-3">phase 2 · desk</p>
+            <p className="label text-ink-3">phase 3 · your library</p>
           </div>
         </header>
 

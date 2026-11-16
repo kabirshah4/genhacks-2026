@@ -71,8 +71,9 @@ export function DiscArt({ info, size, dashed, className }: { info: LabelInfo; si
 }
 
 /** Deterministic fake waveform for sample takes (real takes will draw their audio). */
-export function Waveform({ seed, className }: { seed: number; className?: string }) {
+export function Waveform({ seed = 1, peaks, className }: { seed?: number; peaks?: number[]; className?: string }) {
   const bars = useMemo(() => {
+    if (peaks?.length) return peaks.map((p) => Math.max(0.04, p))
     const state = { s: seed * 9301 + 49297 }
     const r = () => {
       state.s = (state.s * 9301 + 49297) % 233280
@@ -82,9 +83,9 @@ export function Waveform({ seed, className }: { seed: number; className?: string
       const env = 0.35 + 0.65 * Math.abs(Math.sin(i / 9 + seed))
       return Math.max(0.06, env * (0.4 + 0.6 * r()))
     })
-  }, [seed])
+  }, [seed, peaks])
   return (
-    <svg viewBox="0 0 240 40" preserveAspectRatio="none" className={cx('h-8 w-full', className)} aria-hidden>
+    <svg viewBox={`0 0 ${bars.length * 2} 40`} preserveAspectRatio="none" className={cx('h-8 w-full', className)} aria-hidden>
       {bars.map((h, i) => (
         <rect key={i} x={i * 2} y={20 - h * 18} width={1} height={h * 36} fill="#111" />
       ))}
