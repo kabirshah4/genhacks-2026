@@ -28,6 +28,7 @@ export type DrumHit = {
   step: number // may be fractional (e.g. 32nd-note hi-hat rolls)
   type: DrumType
   velocity?: number // 0-1, default 0.8
+  offset?: number // microtiming, fraction of a 16th (learned from real drummers)
 }
 
 /** A voiced chord placed on the grid (style decides rhythm + voicing). */

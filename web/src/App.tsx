@@ -24,6 +24,7 @@ type Phase =
   | { kind: 'recording'; role: Role; t0: number; recStart: number; recEnd: number }
   | { kind: 'analyzing'; role: Role }
   | { kind: 'playing'; start: number; loopSec: number }
+  | { kind: 'loading' }
 
 const ROLES: Record<Role, { emoji: string; title: string; hint: string }> = {
   melody: { emoji: '🎤', title: 'Your tune', hint: 'Hum it — "da da daaa" separates notes best.' },
@@ -56,7 +57,8 @@ export default function App() {
 
   const song = useMemo(() => arrange(melodyRaw, bassRaw, grid), [melodyRaw, bassRaw, grid])
   const hasTune = song.melody.length > 0
-  const beat = useMemo(() => makeBeat(style, song.key, song.chords, song.melody, grid.bars), [style, song, grid.bars])
+  const [seed, setSeed] = useState(0)
+  const beat = useMemo(() => makeBeat(style, song.key, song.chords, song.melody, grid.bars, seed), [style, song, grid.bars, seed])
 
   const usingMyDrums = myDrums.length > 0
   const usingMyBass = song.bass.length > 0
@@ -93,7 +95,7 @@ export default function App() {
       const recStart = t0 + barSeconds(grid) // one bar of count-in
       const recEnd = recStart + grid.bars * barSeconds(grid)
 
-      const b = new Band(style)
+      const b = await Band.create(style)
       band.current = b
       b.clicks(t0, BEATS_PER_BAR * (grid.bars + 1), beatSec)
       // Play what already exists so you perform against it. When re-humming the tune,
@@ -153,20 +155,32 @@ export default function App() {
     else setMelodyRaw([])
   }
 
-  async function playAll() {
+  function togglePlay() {
     if (phase.kind === 'playing') {
       stopBand()
       setPhase({ kind: 'idle' })
-      return
-    }
+    } else void startPlayback(parts)
+  }
+
+  async function startPlayback(p: Parts) {
     const s = await getSession()
     stopBand()
-    const b = new Band(style)
+    setPhase({ kind: 'loading' })
+    const b = await Band.create(style)
     band.current = b
     const start = s.now + 0.1
     const loopSec = grid.bars * barSeconds(grid)
-    for (let i = 0; i < LOOPS; i++) b.play(parts, grid, start + i * loopSec, mute)
+    for (let i = 0; i < LOOPS; i++) b.play(p, grid, start + i * loopSec, mute)
     setPhase({ kind: 'playing', start, loopSec })
+  }
+
+  /** Pick a different real-drummer groove; keeps playing if it was playing. */
+  function reroll() {
+    const next = seed + 1
+    setSeed(next)
+    if (phase.kind !== 'playing') return
+    const nb = makeBeat(style, song.key, song.chords, song.melody, grid.bars, next)
+    void startPlayback({ ...parts, drums: usingMyDrums ? myDrums : nb.drums })
   }
 
   function pickStyle(id: StyleId) {
@@ -212,7 +226,7 @@ export default function App() {
     if (clock < phase.start) playhead = null
   }
 
-  const busy = phase.kind === 'recording' || phase.kind === 'analyzing'
+  const busy = phase.kind === 'recording' || phase.kind === 'analyzing' || phase.kind === 'loading'
 
   const toggleDrum = (step: number, type: DrumType) =>
     setMyDrums((d) => {
@@ -307,8 +321,11 @@ export default function App() {
 
       <h3 className="step">3 · Play</h3>
       <section className="controls">
-        <button className="play" disabled={busy || !canPlay} onClick={playAll}>
-          {phase.kind === 'playing' ? '■ Stop' : '▶ Play beat'}
+        <button className="play" disabled={busy || !canPlay} onClick={togglePlay}>
+          {phase.kind === 'playing' ? '■ Stop' : phase.kind === 'loading' ? 'Loading sounds…' : '▶ Play beat'}
+        </button>
+        <button className="ghost" disabled={busy || !canPlay || style === 'trap'} onClick={reroll} title={style === 'trap' ? 'Trap uses a fixed pattern' : 'Pick a different real drummer groove'}>
+          🎲 New groove
         </button>
         <label>
           Tempo <b>{bpm}</b> BPM
@@ -338,6 +355,12 @@ export default function App() {
       </section>
 
       <footer>
+        <p className="credits">
+          Drum grooves learned from real drummers in the{' '}
+          <a href="https://magenta.tensorflow.org/datasets/groove" target="_blank" rel="noreferrer">Groove MIDI Dataset</a> (Google Magenta, CC BY 4.0). Drum, 808 and piano samples are public domain (CC0):{' '}
+          <a href="https://github.com/stargatedaw/stargate-sample-pack" target="_blank" rel="noreferrer">Stargate sample pack</a>,{' '}
+          <a href="https://github.com/sgossner/VCSL" target="_blank" rel="noreferrer">VCSL</a>.
+        </p>
         <button className="link" onClick={() => setShowDebug(!showDebug)}>
           {showDebug ? 'Hide' : 'Show'} tuning / debug
         </button>

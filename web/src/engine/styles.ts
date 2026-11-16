@@ -6,6 +6,50 @@
 
 import { scalePcs } from './key.ts'
 import { type Chord, type ChordEvent, type DrumHit, type DrumType, type Key, type Note, STEPS_PER_BAR } from './types.ts'
+import grooves from './grooves.json' with { type: 'json' }
+
+// ---------- learned grooves (see scripts/train-grooves.py)
+
+type LearnedHit = [DrumType, number, number, number] // voice, step, velocity, microtiming
+type LearnedPattern = { count: number; hits: LearnedHit[] }
+const GROOVES = grooves.groups as unknown as Record<'lofi' | 'boombap', { patterns: LearnedPattern[] }>
+
+/** Small seeded PRNG so the same hum + seed always gives the same beat. */
+function rng(seed: number) {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/** Pick a real groove, weighted by how often drummers played it. */
+function pickGroove(group: 'lofi' | 'boombap', rand: () => number): LearnedPattern {
+  const ps = GROOVES[group].patterns
+  const total = ps.reduce((s, p) => s + p.count, 0)
+  let r = rand() * total
+  for (const p of ps) if ((r -= p.count) <= 0) return p
+  return ps[0]
+}
+
+function placeGroove(p: LearnedPattern, bar: number, out: DrumHit[], velScale = 1) {
+  for (const [type, step, velocity, offset] of p.hits) {
+    out.push({ step: bar * STEPS_PER_BAR + step, type, velocity: Math.min(1, velocity * velScale), offset })
+  }
+}
+
+/** 4-bar phrase from real grooves: A A A B (B = a different groove, acts like a turnaround). */
+function learnedDrums(group: 'lofi' | 'boombap', bars: number, rand: () => number): DrumHit[] {
+  const a = pickGroove(group, rand)
+  let b = pickGroove(group, rand)
+  for (let i = 0; i < 4 && b === a; i++) b = pickGroove(group, rand)
+  const out: DrumHit[] = []
+  for (let bar = 0; bar < bars; bar++) placeGroove(bar === bars - 1 ? b : a, bar, out, 1.1)
+  return out
+}
 
 export type StyleId = 'lofi' | 'trap' | 'boombap'
 
@@ -69,16 +113,11 @@ const fifthPc = (c: Chord) => c.pcs[2]
 
 // ---------- styles
 
-function lofi(key: Key, chords: Chord[], melody: Note[], bars: number): Beat {
-  void melody
-  const drums: DrumHit[] = []
+function lofi(key: Key, chords: Chord[], _melody: Note[], bars: number, rand: () => number): Beat {
+  const drums = learnedDrums('lofi', bars, rand)
   const bass: Note[] = []
   const ch: ChordEvent[] = []
   for (let b = 0; b < bars; b++) {
-    const last = b === bars - 1
-    pattern('kick', b, b % 2 ? 'x.....x...x.....' : 'x.......x.x.....', drums)
-    pattern('snare', b, last ? '....x.......x.oo' : '....x.......x...', drums)
-    pattern('hat', b, 'x.o.x.o.x.o.x.ox', drums)
     const c = chords[b]
     // jazzy 7th chords held for the bar
     ch.push({ step: b * 16, length: 16, midis: voice([...c.pcs, seventhPc(key, c.rootPc)]) })
@@ -118,18 +157,12 @@ function trap(_key: Key, chords: Chord[], melody: Note[], bars: number): Beat {
   return { drums, bass, chords: ch }
 }
 
-function boombap(key: Key, chords: Chord[], melody: Note[], bars: number): Beat {
-  void key
-  const drums: DrumHit[] = []
+function boombap(_key: Key, chords: Chord[], _melody: Note[], bars: number, rand: () => number): Beat {
+  const drums = learnedDrums('boombap', bars, rand)
   const bass: Note[] = []
   const ch: ChordEvent[] = []
   for (let b = 0; b < bars; b++) {
     const base = b * 16
-    const kickPat = b % 2 ? 'X......x..x.....' : 'X.........x..x..'
-    pattern('kick', b, kickPat, drums)
-    for (const s of melodyKickSpots(melody, b, [0, 4, 12, 10])) drums.push({ step: base + s, type: 'kick', velocity: 0.6 })
-    pattern('snare', b, b === bars - 1 ? '....X.......X.o.' : '....X.......X...', drums)
-    pattern('hat', b, 'x.x.x.x.x.x.x.x.', drums)
     const c = chords[b]
     // chopped piano stabs
     const v = voice(c.pcs, 55)
@@ -142,8 +175,12 @@ function boombap(key: Key, chords: Chord[], melody: Note[], bars: number): Beat 
 
 const n = (step: number, length: number, midi: number): Note => ({ step, length, midi, rawMidi: midi })
 
-export function makeBeat(style: StyleId, key: Key, chords: Chord[], melody: Note[], bars: number): Beat {
+/** Same hum + same seed → same beat. Change the seed to re-roll the groove. */
+export function makeBeat(style: StyleId, key: Key, chords: Chord[], melody: Note[], bars: number, seed = 0): Beat {
+  const hash = melody.reduce((h, n) => (Math.imul(h, 31) + n.step * 131 + n.midi) | 0, seed * 7919 + 17)
+  const rand = rng(hash)
   if (style === 'trap') return trap(key, chords, melody, bars)
-  if (style === 'boombap') return boombap(key, chords, melody, bars)
-  return lofi(key, chords, melody, bars)
+  if (style === 'boombap') return boombap(key, chords, melody, bars, rand)
+  return lofi(key, chords, melody, bars, rand)
 }
+

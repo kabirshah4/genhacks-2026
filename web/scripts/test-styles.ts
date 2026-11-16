@@ -35,5 +35,13 @@ for (const s of STYLES) {
   check(`${s.name}: at least one chord per bar`, beat.chords.length >= grid.bars)
 }
 
+// Learned grooves: deterministic per seed, varied across seeds, carry real microtiming.
+const sig = (seed: number) => JSON.stringify(makeBeat('boombap', song.key, song.chords, song.melody, grid.bars, seed).drums.map((d) => [d.type, d.step]))
+check('same seed → same groove', sig(1) === sig(1))
+const variety = new Set([0, 1, 2, 3, 4, 5, 6, 7].map(sig)).size
+check('re-rolling gives different grooves', variety >= 4, `${variety}/8 distinct`)
+const lofiDrums = makeBeat('lofi', song.key, song.chords, song.melody, grid.bars, 3).drums
+check('lofi drums carry learned microtiming', lofiDrums.some((d) => d.offset !== undefined && d.offset !== 0))
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nall checks passed')
 process.exit(failures ? 1 : 0)

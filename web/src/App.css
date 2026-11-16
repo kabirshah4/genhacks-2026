@@ -323,3 +323,12 @@ footer {
   flex-direction: column;
   gap: 4px;
 }
+
+.credits {
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin: 0 0 12px;
+}
+.credits a {
+  color: inherit;
+}
