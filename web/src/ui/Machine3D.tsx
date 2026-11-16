@@ -1,4 +1,4 @@
-// MR-1 desk: a movable machine (modelled in Blender, docs/blender/mr1.blend) and discs
+// HB-1 desk: a movable machine (modelled in Blender, docs/blender/mr1.blend) and discs
 // you can drag onto it.
 //
 // Feel (Apple fluid-interface rules): 1:1 tracking that respects the grab point,
@@ -140,7 +140,7 @@ const PRINT = canvasTex(1024, 256, (g) => {
   g.clearRect(0, 0, 1024, 256)
   g.fillStyle = '#2a2a2a'
   g.font = '500 64px "IBM Plex Mono", ui-monospace, monospace'
-  g.fillText('MR-1', 8, 80)
+  g.fillText('HB-1', 8, 80)
   g.font = '500 30px "IBM Plex Mono", ui-monospace, monospace'
   g.fillStyle = '#555'
   g.fillText('HUM-TO-BEAT', 10, 132)

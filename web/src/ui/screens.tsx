@@ -189,7 +189,7 @@ export function PlayerScreen() {
     <div className="grid gap-x-6 lg:grid-cols-12">
       <section className="relative lg:col-span-9" aria-label="The machine and your discs">
         <Fig n="02" className="absolute left-0 top-3 z-[1]">
-          mr-1 · disc as reel
+          hb-1 · disc as reel
         </Fig>
         <div className="h-[760px] sm:h-[clamp(520px,48vw,700px)]">
           {webgl ? (

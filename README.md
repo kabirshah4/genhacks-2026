@@ -1,6 +1,6 @@
 # Murmur
 
-Got a tune stuck in your head? Hum it. Murmur turns your hum into a full beat, burns it to a disc, and plays it on the MR-1, a little 3D machine you can drop discs into. Make music with friends too: one beatboxes, one hums the bass, one hums the tune.
+Got a tune stuck in your head? Hum it. Murmur turns your hum into a full beat, burns it to a disc, and plays it on the HB-1, a little 3D machine you can drop discs into. Make music with friends too: one beatboxes, one hums the bass, one hums the tune.
 
 Built for GenHacks Open 2026. Design doc: [docs/ghost-band-design.md](docs/ghost-band-design.md).
 
