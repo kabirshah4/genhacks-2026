@@ -36,8 +36,7 @@ python3 scripts/train-grooves.py /path/to/groove > src/engine/grooves.json
 
 ## Libraries, data and tools used
 - React, Vite, TypeScript, Tailwind CSS
-- UI: Magic UI (Ripple, Border Beam, Number Ticker), Kokonut UI (Detent Dial), Untitled UI React (Toggle, Badges, on React Aria), ThreeUI (DotMatrixBackground, three.js), anime.js (note entrance), Lucide icons, and a "Listening…" equalizer adapted from Uiverse.io by JkHuger (MIT)
-- Fonts: Bricolage Grotesque, Instrument Sans, JetBrains Mono (Google Fonts)
+- UI: Apple-style system UI (system font, semantic light/dark colours, Motion springs), Untitled UI React toggles (React Aria), Iconoir icons, anime.js for the note entrance, and a "Listening" indicator adapted from Uiverse.io by JkHuger (MIT)
 - Tone.js (synths, samplers and playback)
 - Groove MIDI Dataset: Google Magenta, CC BY 4.0
 - Stargate sample pack and VCSL: CC0 samples

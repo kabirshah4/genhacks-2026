@@ -1,6 +1,7 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { AnimatePresence, motion, MotionConfig } from 'motion/react'
 import { animate, stagger } from 'animejs'
-import { Dices, Disc3, Drum, Flame, Guitar, Headphones, Mic, Moon, Piano, Play, RotateCcw, Square, Upload, Waves } from 'lucide-react'
+import { Microphone, PauseSolid, PlaySolid, Shuffle, Undo, Upload } from 'iconoir-react'
 import { AudioSession } from '@/audio/session.ts'
 import { Band, type Mute, type Parts } from '@/audio/band.ts'
 import { analyzeDrums, analyzePitched, arrange, type Role } from '@/engine/analyze.ts'
@@ -8,17 +9,8 @@ import { detectOnsets, type Onset } from '@/engine/drums.ts'
 import { NOTE_NAMES } from '@/engine/key.ts'
 import { STYLES, makeBeat, type StyleId } from '@/engine/styles.ts'
 import { BEATS_PER_BAR, STEPS_PER_BAR, barSeconds, stepSeconds, totalSteps, type DrumHit, type DrumType, type Grid, type Note } from '@/engine/types.ts'
-import { Ripple } from '@/components/ui/ripple'
-import { BorderBeam } from '@/components/ui/border-beam'
-import { NumberTicker } from '@/components/ui/number-ticker'
-import DetentDial from '@/components/kokonutui/detent-dial'
 import { Toggle } from '@/components/base/toggle/toggle'
-import { Badge, BadgeWithDot } from '@/components/base/badges/badges'
 import { cn } from '@/lib/utils'
-import { SafeDecor, canUseWebGL } from '@/components/SafeDecor'
-
-// ThreeUI (WebGL) is decorative: load it lazily so it never blocks the app.
-const DotMatrix = lazy(() => import('@designcodeio/threeui/components/DotMatrixBackground').then((m) => ({ default: m.DotMatrixBackground })))
 
 type Phase =
   | { kind: 'idle' }
@@ -27,15 +19,11 @@ type Phase =
   | { kind: 'loading' }
   | { kind: 'playing'; start: number; loopSec: number }
 
-const STYLE_ICONS: Record<StyleId, typeof Moon> = { lofi: Moon, trap: Flame, boombap: Disc3 }
-
 const LOOPS = 4
 const GRID_MARGIN = 0.15 // seconds of audio kept before bar 1 for analysis
 
-const usePrefersReducedMotion = () => {
-  const [reduced] = useState(() => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-  return reduced
-}
+// Critically damped by default (Apple: damping 1.0, response ~0.35 s). No bounce on things that simply appear.
+const SPRING = { type: 'spring', bounce: 0, duration: 0.35 } as const
 
 export default function App() {
   const [bpm, setBpm] = useState(85)
@@ -50,11 +38,9 @@ export default function App() {
   const [mute, setMute] = useState<Mute>({})
   const [nudgeMs, setNudgeMs] = useState(0)
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
-  const [level, setLevel] = useState(0)
+  const [levels, setLevels] = useState<number[]>([])
   const [error, setError] = useState<string | null>(null)
   const [audioInfo, setAudioInfo] = useState<{ latencyMs: number; sampleRate: number } | null>(null)
-  const reducedMotion = usePrefersReducedMotion()
-  const [webgl] = useState(canUseWebGL)
 
   const session = useRef<AudioSession | null>(null)
   const band = useRef<Band | null>(null)
@@ -90,6 +76,7 @@ export default function App() {
   async function record(role: Role) {
     setError(null)
     stopBand()
+    setLevels([])
     try {
       const s = await getSession()
       await s.enableMic()
@@ -111,9 +98,8 @@ export default function App() {
       setPhase({ kind: 'recording', role, t0, recStart, recEnd })
 
       const lat = s.latencyEstimate + nudgeMs / 1000
-      const samples = await s.capture(recStart + lat - GRID_MARGIN, recEnd + lat + GRID_MARGIN, setLevel)
+      const samples = await s.capture(recStart + lat - GRID_MARGIN, recEnd + lat + GRID_MARGIN, (l) => setLevels((prev) => [...prev.slice(-79), l]))
       stopBand()
-      setLevel(0)
       setPhase({ kind: 'analyzing', role })
       await new Promise((r) => setTimeout(r, 30)) // let the UI paint
       applyTake(role, samples, s.sampleRate, GRID_MARGIN)
@@ -148,7 +134,7 @@ export default function App() {
     } else {
       const notes = analyzePitched(samples, sr, grid, gridStart)
       ;(role === 'bass' ? setBassRaw : setMelodyRaw)(notes)
-      if (notes.length === 0) setError(`Didn't catch any notes. Try humming louder or closer to the mic.`)
+      if (notes.length === 0) setError('No notes came through. Try humming a little louder, closer to the mic.')
     }
   }
 
@@ -229,7 +215,8 @@ export default function App() {
   }
 
   const busy = phase.kind === 'recording' || phase.kind === 'analyzing' || phase.kind === 'loading'
-  const recordingRole = phase.kind === 'recording' ? phase.role : phase.kind === 'analyzing' ? phase.role : null
+  const activeRole = phase.kind === 'recording' || phase.kind === 'analyzing' ? phase.role : null
+  const humRecording = activeRole === 'melody' && phase.kind === 'recording'
 
   const toggleDrum = (step: number, type: DrumType) =>
     setMyDrums((d) => {
@@ -239,353 +226,288 @@ export default function App() {
         : [...base, { step, type }].sort((a, b) => a.step - b.step)
     })
 
-  // ----- hum status copy
-  let humTitle: ReactNode = 'Hum your tune'
-  let humSub: ReactNode = 'Press record. After a one-bar count-in, hum for 4 bars. "Da da daaa" works best.'
-  if (recordingRole === 'melody' && phase.kind === 'recording') {
-    humTitle = countIn !== null ? <span className="tabular-nums">Count-in · {countIn}</span> : <span className="tabular-nums">Recording · bar {recBar} of {grid.bars}</span>
-    humSub = countIn !== null ? 'Get ready to hum on the next "1".' : 'Keep going, the click keeps time for you.'
-  } else if (recordingRole === 'melody') {
-    humTitle = (
-      <span className="inline-flex items-center gap-3">
-        <span className="eq text-accent" aria-hidden>
-          <i /><i /><i /><i /><i />
+  // ----- status line under the record button
+  let status: ReactNode = hasTune ? `${song.melody.length} notes · ${song.key.name}` : 'Tap to hum your tune'
+  if (humRecording) status = countIn !== null ? `${countIn}` : `Bar ${recBar} of ${grid.bars}`
+  else if (activeRole === 'melody')
+    status = (
+      <span className="inline-flex items-center gap-2">
+        <span className="eq text-tint" aria-hidden>
+          <i />
+          <i />
+          <i />
+          <i />
         </span>
-        Listening…
+        Listening
       </span>
     )
-    humSub = 'Turning your hum into notes, a key and chords.'
-  } else if (hasTune) {
-    humTitle = (
-      <>
-        <NumberTicker value={song.melody.length} className="text-ink" /> notes in {song.key.name}
-      </>
-    )
-    humSub = 'Pick a vibe and press play. Hum again any time.'
-  }
+
+  const roleStatus = (role: Role) =>
+    activeRole === role ? (phase.kind === 'recording' ? (countIn !== null ? `Starting in ${countIn}` : `Recording, bar ${recBar} of ${grid.bars}`) : 'Listening…') : null
 
   return (
-    <div className="min-h-dvh bg-ground text-ink">
-      <div className="mx-auto max-w-[980px] px-4 pb-28 pt-8 sm:px-6 sm:pt-12">
-        <header className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="font-display text-4xl font-extrabold tracking-[-0.035em] sm:text-5xl">Ghost Band</h1>
-            <p className="mt-1 text-ink-2">Hum a tune. Get a beat.</p>
+    <MotionConfig reducedMotion="user" transition={SPRING}>
+      <div className="min-h-dvh bg-page text-ink">
+        <main className="mx-auto max-w-[720px] px-4 pb-40 pt-10 sm:px-6 sm:pt-16">
+          {/* Large title */}
+          <header className="flex items-start justify-between gap-4">
+            <div>
+              <h1 className="text-[34px] font-bold leading-[1.1] tracking-[-0.022em] sm:text-[44px]">Ghost Band</h1>
+              <p className="mt-1 text-[17px] text-ink-2">Hum a tune. Get a beat.</p>
+            </div>
+            <UploadButton label="Open an audio file of your hum" disabled={busy} onFile={(f) => upload('melody', f)} />
+          </header>
+
+          {/* Record */}
+          <section aria-label="Record your tune" className="mt-12 flex flex-col items-center text-center">
+            <RecordButton recording={humRecording} disabled={busy || phase.kind === 'playing'} hasTake={hasTune} onClick={() => record('melody')} />
+            <p className="mt-5 min-h-7 text-[20px] font-semibold tracking-[-0.015em] tabular-nums" aria-live="polite">
+              {status}
+            </p>
+            <p className="mt-1 max-w-[34ch] text-[15px] text-ink-2">
+              {humRecording
+                ? countIn !== null
+                  ? 'Start humming on the next beat.'
+                  : 'The click keeps time. Headphones help.'
+                : hasTune
+                  ? 'Hum again any time.'
+                  : 'You get one bar of clicks, then four bars to hum. Wear headphones.'}
+            </p>
+            <div className="mt-6 h-10 w-full">{humRecording && <LiveWave levels={levels} />}</div>
+          </section>
+
+          <div className="mt-2 overflow-hidden rounded-xl bg-cell">
+            <NoteRoll notes={song.melody} grid={grid} playhead={playhead} animateKey={melodyRaw} label="Your tune" />
           </div>
-          <p className="inline-flex items-center gap-2 text-sm text-muted">
-            <Headphones className="size-4" aria-hidden /> Headphones on, so the click stays out of your take
-          </p>
-        </header>
 
-        {error && (
-          <p role="alert" className="mt-6 rounded-xl border border-rec/30 bg-rec/10 px-4 py-3 text-sm text-[#ffaaa1]">
-            {error}
-          </p>
-        )}
-
-        {/* ---------- 1 · Hum */}
-        <section aria-labelledby="hum-h" className="relative mt-8 overflow-hidden rounded-3xl border border-line bg-surface">
-          {!reducedMotion && webgl && (
-            <SafeDecor>
-            <Suspense fallback={null}>
-              <div className="pointer-events-none absolute inset-0 opacity-60 [mask-image:linear-gradient(to_right,black,transparent_70%)]" aria-hidden>
-                <DotMatrix className="h-full w-full" opacity={0.3} hue={20} speed={0.6} mouseAmount={0} />
-              </div>
-            </Suspense>
-            </SafeDecor>
+          {error && (
+            <p role="alert" className="mt-4 text-center text-[15px] text-rec">
+              {error}
+            </p>
           )}
-          <div className="relative grid items-center gap-6 p-5 pr-20 sm:grid-cols-[auto_1fr] sm:p-8 sm:pr-24">
-            <RecordButton
-              recording={recordingRole === 'melody' && phase.kind === 'recording'}
-              analyzing={recordingRole === 'melody' && phase.kind === 'analyzing'}
-              disabled={busy || phase.kind === 'playing'}
-              hasTake={hasTune}
-              level={level}
-              onClick={() => record('melody')}
-            />
-            <div className="min-w-0">
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">Step 1 · Your tune</p>
-              <h2 id="hum-h" className="mt-1 font-display text-2xl font-bold tracking-[-0.02em] sm:text-3xl" aria-live="polite">
-                {humTitle}
-              </h2>
-              <p className="mt-1 max-w-prose text-ink-2">{humSub}</p>
-            </div>
-            <div className="absolute right-5 top-5 sm:right-8 sm:top-8">
-              <UploadButton label="Upload a hum (audio file starting on beat 1)" disabled={busy} onFile={(f) => upload('melody', f)} />
-            </div>
-          </div>
-          <div className="relative px-5 pb-5 sm:px-8 sm:pb-8">
-            <NoteRoll notes={song.melody} grid={grid} playhead={playhead} animateKey={melodyRaw} reducedMotion={reducedMotion} />
-          </div>
-        </section>
 
-        {/* ---------- 2 · Vibe */}
-        <section aria-labelledby="vibe-h" className="mt-10">
-          <h2 id="vibe-h" className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">
-            Step 2 · Pick a vibe
-          </h2>
-          <div role="radiogroup" aria-labelledby="vibe-h" className="mt-3 grid gap-3 sm:grid-cols-3">
-            {STYLES.map((s) => {
-              const Icon = STYLE_ICONS[s.id]
-              const on = style === s.id
-              return (
-                <button
-                  key={s.id}
-                  role="radio"
-                  aria-checked={on}
-                  disabled={busy}
-                  onClick={() => pickStyle(s.id)}
-                  className={cn(
-                    'relative flex min-h-[112px] flex-col items-start gap-1 overflow-hidden rounded-2xl border p-4 text-left',
-                    on ? 'border-accent/40 bg-surface-2' : 'border-line bg-surface hover:border-[#363a40]',
-                  )}
-                >
-                  <Icon className={cn('size-6', on ? 'text-accent' : 'text-muted')} aria-hidden />
-                  <span className="mt-1 font-display text-lg font-bold">{s.name}</span>
-                  <span className="text-sm text-ink-2">{s.blurb}</span>
-                  {on && !reducedMotion && <BorderBeam size={70} duration={7} colorFrom="#ffb224" colorTo="#ff4d3d" borderWidth={1.5} />}
-                </button>
-              )
-            })}
-          </div>
-        </section>
+          {/* Style */}
+          <section aria-labelledby="style-h" className="mt-12">
+            <h2 id="style-h" className="px-4 text-[13px] text-ink-2">
+              Style
+            </h2>
+            <Segmented className="mt-2" value={style} onChange={(v) => pickStyle(v as StyleId)} disabled={busy} options={STYLES.map((s) => ({ value: s.id, label: s.name }))} />
+            <p className="mt-2 px-4 text-[13px] text-ink-2">{STYLES.find((s) => s.id === style)?.blurb}.</p>
+          </section>
 
-        {/* ---------- 3 · Play */}
-        <section aria-labelledby="play-h" className="mt-10 rounded-3xl border border-line bg-surface p-5 sm:p-6">
-          <h2 id="play-h" className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">
-            Step 3 · Play
-          </h2>
-          <div className="mt-4 flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  onClick={togglePlay}
-                  disabled={busy || !canPlay}
-                  className="inline-flex h-14 min-w-[168px] items-center justify-center gap-2 rounded-full bg-accent px-7 text-lg font-semibold text-accent-ink hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {phase.kind === 'playing' ? <Square className="size-5 fill-current" aria-hidden /> : <Play className="size-5 fill-current" aria-hidden />}
-                  {phase.kind === 'playing' ? 'Stop' : phase.kind === 'loading' ? 'Loading…' : 'Play beat'}
-                </button>
-                <button
-                  onClick={reroll}
-                  disabled={busy || !canPlay || style === 'trap'}
-                  title={style === 'trap' ? 'Trap uses one fixed pattern' : 'Swap in a different real drummer groove'}
-                  className="inline-flex h-14 items-center gap-2 rounded-full border border-line px-5 font-medium text-ink-2 hover:border-[#3a3e45] hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <Dices className="size-5" aria-hidden /> New groove
-                </button>
-              </div>
-              <div className="flex flex-wrap items-center gap-2" aria-live="polite">
-                {hasTune || usingMyBass ? (
-                  <>
-                    <BadgeWithDot type="pill-color" color="brand" size="md">
-                      {song.key.name}
-                    </BadgeWithDot>
-                    {song.chords.map((c, i) => (
-                      <Badge key={i} type="pill-color" color="gray" size="md">
-                        <span className="font-mono">{c.name}</span>
-                      </Badge>
-                    ))}
-                  </>
-                ) : (
-                  <span className="text-sm text-muted">Hum a tune to get a key and chords.</span>
-                )}
-              </div>
-            </div>
-            <div className="self-center">
-              <DetentDial label="BPM" min={60} max={140} step={1} value={bpm} defaultValue={85} onValueChange={(v) => setBpm(Math.round(v))} formatValue={(v) => `${Math.round(v)}`} size={168} disabled={busy} />
-            </div>
-          </div>
-        </section>
-
-        {/* ---------- The band */}
-        <section aria-labelledby="band-h" className="mt-10">
-          <h2 id="band-h" className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">
-            The band
-          </h2>
-          <div className="mt-3 grid gap-3">
-            {(['drums', 'bass'] as const).map((role) => {
-              const mine = role === 'drums' ? usingMyDrums : usingMyBass
-              const shown = role === 'drums' ? parts.drums : parts.bass
-              const isRec = recordingRole === role
-              return (
-                <article key={role} className={cn('rounded-2xl border bg-surface p-4 sm:p-5', isRec ? 'border-rec/50' : 'border-line')}>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <span className="grid size-10 place-items-center rounded-xl bg-surface-2 text-ink-2">
-                        {role === 'drums' ? <Drum className="size-5" aria-hidden /> : <Guitar className="size-5" aria-hidden />}
-                      </span>
-                      <div>
-                        <h3 className="flex items-center gap-2 font-display text-lg font-bold">
-                          {role === 'drums' ? 'Drums' : 'Bass'}
-                          {shown.length > 0 && (
-                            <BadgeWithDot type="pill-color" color={mine ? 'success' : 'gray'} size="sm">
-                              {mine ? 'your voice' : 'auto'}
-                            </BadgeWithDot>
-                          )}
-                        </h3>
-                        <p className="text-sm text-ink-2">
-                          {isRec && phase.kind === 'recording'
-                            ? countIn !== null
-                              ? `Count-in · ${countIn}`
-                              : `Recording · bar ${recBar} of ${grid.bars}`
-                            : role === 'drums'
-                              ? 'Grooves from real drummers. Or beatbox your own: "b" kick, "k" snare, "ts" hat.'
-                              : 'Follows your chords. Or hum your own low line.'}
+          {/* Tracks: an inset grouped list */}
+          <section aria-labelledby="tracks-h" className="mt-10">
+            <h2 id="tracks-h" className="px-4 text-[13px] text-ink-2">
+              Tracks
+            </h2>
+            <div className="mt-2 overflow-hidden rounded-xl bg-cell">
+              {(['drums', 'bass'] as const).map((role, i) => {
+                const mine = role === 'drums' ? usingMyDrums : usingMyBass
+                const shown = role === 'drums' ? parts.drums : parts.bass
+                const live = roleStatus(role)
+                return (
+                  <div key={role} className={cn('px-4 py-3', i > 0 && 'border-t border-sep')}>
+                    <div className="flex min-h-11 items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <h3 className="text-[17px] font-medium">{role === 'drums' ? 'Drums' : 'Bass'}</h3>
+                        <p className={cn('text-[13px]', live ? 'text-rec' : 'text-ink-2')}>
+                          {live ?? (mine ? 'Your voice' : role === 'drums' ? 'Grooves from real drummers' : 'Follows your chords')}
                         </p>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Toggle aria-label={`${role} on`} isSelected={!mute[role]} onChange={(v) => setMute({ ...mute, [role]: !v })} size="md" />
-                      {mine && (
-                        <IconButton label={`Back to the auto ${role}`} disabled={busy} onClick={() => clear(role)}>
-                          <RotateCcw className="size-4" />
-                        </IconButton>
-                      )}
-                      <UploadButton label={`Upload ${role} audio starting on beat 1`} disabled={busy} onFile={(f) => upload(role, f)} small />
-                      <button
-                        onClick={() => record(role)}
-                        disabled={busy || phase.kind === 'playing'}
-                        className={cn(
-                          'inline-flex h-11 items-center gap-2 rounded-full px-4 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40',
-                          isRec ? 'bg-rec text-white' : 'bg-surface-2 text-ink hover:bg-[#23272c]',
+                      <div className="flex items-center gap-1">
+                        {mine && (
+                          <IconButton label={`Use the automatic ${role} again`} disabled={busy} onClick={() => clear(role)}>
+                            <Undo className="size-5" />
+                          </IconButton>
                         )}
-                      >
-                        <Mic className="size-4" aria-hidden /> {isRec ? (phase.kind === 'analyzing' ? 'Listening…' : 'Recording') : 'Use my voice'}
-                      </button>
+                        <IconButton
+                          label={role === 'drums' ? 'Beatbox your own drums' : 'Hum your own bass line'}
+                          disabled={busy || phase.kind === 'playing'}
+                          onClick={() => record(role)}
+                          active={activeRole === role}
+                        >
+                          <Microphone className="size-5" />
+                        </IconButton>
+                        <UploadButton label={`Open an audio file for the ${role}`} disabled={busy} onFile={(f) => upload(role, f)} />
+                        <span className="ml-2">
+                          <Toggle aria-label={`Play ${role}`} isSelected={!mute[role]} onChange={(v: boolean) => setMute({ ...mute, [role]: !v })} size="md" />
+                        </span>
+                      </div>
+                    </div>
+                    <div className="mt-2">
+                      {role === 'drums' ? (
+                        <DrumGrid hits={shown as DrumHit[]} grid={grid} playhead={playhead} onToggle={toggleDrum} />
+                      ) : (
+                        <NoteRoll notes={shown as Note[]} grid={grid} playhead={playhead} label="Bass" compact />
+                      )}
                     </div>
                   </div>
-                  {isRec && phase.kind === 'recording' && <LevelMeter level={level} />}
-                  <div className="mt-4">
-                    {role === 'drums' ? (
-                      <DrumGrid hits={shown as DrumHit[]} grid={grid} playhead={playhead} onToggle={toggleDrum} />
-                    ) : (
-                      <NoteRoll notes={shown as Note[]} grid={grid} playhead={playhead} />
-                    )}
-                  </div>
-                </article>
-              )
-            })}
-            <div className="flex flex-wrap gap-x-8 gap-y-3 rounded-2xl border border-line bg-surface px-4 py-4 sm:px-5">
-              <MixToggle icon={<Piano className="size-4" aria-hidden />} label="Chords" on={!mute.chords} onChange={(v) => setMute({ ...mute, chords: !v })} />
-              <MixToggle icon={<Waves className="size-4" aria-hidden />} label="Your tune" on={!mute.melody} onChange={(v) => setMute({ ...mute, melody: !v })} />
+                )
+              })}
+              <ListToggle
+                label="Chords"
+                detail={hasTune || usingMyBass ? song.chords.map((c) => c.name).join(' – ') : 'From your tune'}
+                on={!mute.chords}
+                onChange={(v) => setMute({ ...mute, chords: !v })}
+              />
+              <ListToggle label="Your tune" detail={hasTune ? song.key.name : 'Not recorded yet'} on={!mute.melody} onChange={(v) => setMute({ ...mute, melody: !v })} />
             </div>
-          </div>
-        </section>
+            <p className="mt-2 px-4 text-[13px] text-ink-2">Tap the drum grid to add or remove hits.</p>
+          </section>
 
-        <footer className="mt-14 space-y-4 text-sm text-muted">
-          <p className="max-w-prose">
-            Drum grooves learned from real drummers in the{' '}
-            <a className="underline decoration-line underline-offset-4 hover:text-ink" href="https://magenta.tensorflow.org/datasets/groove" target="_blank" rel="noreferrer">
-              Groove MIDI Dataset
-            </a>{' '}
-            (Google Magenta, CC BY 4.0). Drum, 808 and piano samples are public domain:{' '}
-            <a className="underline decoration-line underline-offset-4 hover:text-ink" href="https://github.com/stargatedaw/stargate-sample-pack" target="_blank" rel="noreferrer">
-              Stargate sample pack
-            </a>
-            ,{' '}
-            <a className="underline decoration-line underline-offset-4 hover:text-ink" href="https://github.com/sgossner/VCSL" target="_blank" rel="noreferrer">
-              VCSL
-            </a>
-            .
-          </p>
-          <details className="rounded-xl border border-dashed border-line p-4">
-            <summary className="cursor-pointer select-none">Tuning and debug</summary>
-            <div className="mt-3 space-y-2 font-mono text-xs [overflow-wrap:anywhere]">
-              <label className="flex flex-col gap-1">
-                Timing nudge {nudgeMs} ms (raise it if notes land late on the grid)
-                <input type="range" min={-150} max={250} step={5} value={nudgeMs} onChange={(e) => setNudgeMs(+e.target.value)} className="accent-[#ffb224]" />
-              </label>
-              <p>Latency estimate: {audioInfo?.latencyMs ?? '—'} ms · sample rate {audioInfo?.sampleRate ?? '—'}</p>
-              <p>Tune raw pitches: {song.melody.map((n) => `${n.rawMidi.toFixed(1)}→${noteName(n.midi)}`).join('  ') || '—'}</p>
-              <p>Bass raw pitches: {song.bass.map((n) => `${n.rawMidi.toFixed(1)}→${noteName(n.midi)}`).join('  ') || '—'}</p>
-              <p>Beatbox onsets (type · brightness · low end):</p>
-              <ul>
-                {onsets.map((o, i) => (
-                  <li key={i}>
-                    {o.time.toFixed(2)}s · {o.type} · {Math.round(o.brightnessHz)} Hz · {o.lowRatio.toFixed(2)}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </details>
-        </footer>
+          <footer className="mt-12 space-y-4 px-4 text-[13px] text-ink-2">
+            <p>
+              Drum grooves learned from real drummers in the{' '}
+              <a className="text-ink underline decoration-ink-3 underline-offset-2" href="https://magenta.tensorflow.org/datasets/groove" target="_blank" rel="noreferrer">
+                Groove MIDI Dataset
+              </a>{' '}
+              (Google Magenta, CC BY 4.0). Drum, 808 and piano samples are public domain, from the{' '}
+              <a className="text-ink underline decoration-ink-3 underline-offset-2" href="https://github.com/stargatedaw/stargate-sample-pack" target="_blank" rel="noreferrer">
+                Stargate sample pack
+              </a>{' '}
+              and{' '}
+              <a className="text-ink underline decoration-ink-3 underline-offset-2" href="https://github.com/sgossner/VCSL" target="_blank" rel="noreferrer">
+                VCSL
+              </a>
+              .
+            </p>
+            <details>
+              <summary className="cursor-pointer select-none">Timing and debug</summary>
+              <div className="mt-3 space-y-2 font-mono text-xs [overflow-wrap:anywhere]">
+                <label className="flex flex-col gap-1">
+                  Timing nudge {nudgeMs} ms (raise it if notes land late on the grid)
+                  <input type="range" min={-150} max={250} step={5} value={nudgeMs} onChange={(e) => setNudgeMs(+e.target.value)} className="accent-[var(--orange)]" />
+                </label>
+                <p>
+                  Latency estimate: {audioInfo?.latencyMs ?? '—'} ms · sample rate {audioInfo?.sampleRate ?? '—'}
+                </p>
+                <p>Tune raw pitches: {song.melody.map((n) => `${n.rawMidi.toFixed(1)}→${noteName(n.midi)}`).join('  ') || '—'}</p>
+                <p>Bass raw pitches: {song.bass.map((n) => `${n.rawMidi.toFixed(1)}→${noteName(n.midi)}`).join('  ') || '—'}</p>
+                <p>Beatbox onsets (type · brightness · low end):</p>
+                <ul>
+                  {onsets.map((o, i) => (
+                    <li key={i}>
+                      {o.time.toFixed(2)}s · {o.type} · {Math.round(o.brightnessHz)} Hz · {o.lowRatio.toFixed(2)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </details>
+          </footer>
+        </main>
+
+        {/* Transport: a floating translucent bar, like a mini player. It materializes once there's something to play. */}
+        <AnimatePresence>
+          {canPlay && (
+            <motion.div
+              className="fixed inset-x-0 bottom-0 z-10 px-3 pb-[max(12px,env(safe-area-inset-bottom))]"
+              initial={{ opacity: 0, y: 24, filter: 'blur(8px)' }}
+              animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+              exit={{ opacity: 0, y: 24, filter: 'blur(8px)' }}
+            >
+              <div className="material mx-auto flex max-w-[720px] items-center gap-3 rounded-2xl px-3 py-2.5 sm:gap-4 sm:px-4">
+                <button
+                  onClick={togglePlay}
+                  disabled={busy}
+                  aria-label={phase.kind === 'playing' ? 'Pause' : 'Play'}
+                  className="grid size-12 shrink-0 place-items-center rounded-full bg-ink text-page disabled:opacity-40"
+                >
+                  {phase.kind === 'playing' ? <PauseSolid className="size-6" /> : <PlaySolid className="ml-0.5 size-6" />}
+                </button>
+                <label className="flex min-w-0 flex-1 items-center gap-3">
+                  <span className="sr-only">Tempo</span>
+                  <input
+                    type="range"
+                    min={60}
+                    max={140}
+                    value={bpm}
+                    disabled={busy}
+                    onChange={(e) => setBpm(+e.target.value)}
+                    className="h-11 w-full min-w-0 accent-[var(--label)]"
+                    aria-valuetext={`${bpm} beats per minute`}
+                  />
+                  <span className="w-16 shrink-0 text-right text-[15px] font-medium tabular-nums">{bpm} BPM</span>
+                </label>
+                <IconButton label={style === 'trap' ? 'Trap uses one fixed groove' : 'Try a different groove'} disabled={busy || style === 'trap'} onClick={reroll}>
+                  <Shuffle className="size-5" />
+                </IconButton>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
-    </div>
+    </MotionConfig>
   )
 }
 
 const noteName = (m: number) => `${NOTE_NAMES[((m % 12) + 12) % 12]}${Math.floor(m / 12) - 1}`
 
-// ---------------------------------------------------------------- pieces
+// ---------------------------------------------------------------- controls
 
-function RecordButton({
-  recording,
-  analyzing,
+/** Voice Memos-style: a red circle that springs into a rounded square while recording. */
+function RecordButton({ recording, disabled, hasTake, onClick }: { recording: boolean; disabled: boolean; hasTake: boolean; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={recording ? 'Recording' : hasTake ? 'Hum your tune again' : 'Record your tune'}
+      className={cn('grid size-[88px] place-items-center rounded-full border-[3px] border-ink-3', disabled && !recording && 'opacity-40')}
+    >
+      <motion.span className="block bg-rec" initial={false} animate={recording ? { width: 32, height: 32, borderRadius: 8 } : { width: 68, height: 68, borderRadius: 34 }} />
+    </button>
+  )
+}
+
+/** iOS-style segmented control; the thumb springs to the selection and can be interrupted mid-flight. */
+function Segmented({
+  value,
+  onChange,
+  options,
   disabled,
-  hasTake,
-  level,
-  onClick,
+  className,
 }: {
-  recording: boolean
-  analyzing: boolean
-  disabled: boolean
-  hasTake: boolean
-  level: number
-  onClick: () => void
+  value: string
+  onChange: (v: string) => void
+  options: { value: string; label: string }[]
+  disabled?: boolean
+  className?: string
 }) {
   return (
-    <div className="relative grid size-[120px] place-items-center justify-self-start">
-      {recording && <Ripple mainCircleSize={110} mainCircleOpacity={0.3} numCircles={4} className="[mask-image:none]" />}
-      <button
-        onClick={onClick}
-        disabled={disabled}
-        aria-label={recording ? 'Recording your tune' : hasTake ? 'Hum your tune again' : 'Record your tune'}
-        className={cn(
-          'relative grid size-[104px] place-items-center rounded-full border-4 disabled:cursor-not-allowed',
-          recording ? 'border-rec bg-rec/15' : 'border-[#3a1915] bg-surface-2 hover:border-rec/60',
-          disabled && !recording && !analyzing && 'opacity-50',
-        )}
-      >
-        <span
-          className={cn('block bg-rec transition-[border-radius,transform] duration-200 ease-out', recording ? 'size-9 rounded-lg' : 'size-12 rounded-full')}
-          style={recording ? { transform: `scale(${1 + Math.min(0.25, level * 2)})` } : undefined}
-        />
-      </button>
+    <div role="radiogroup" className={cn('flex rounded-[10px] bg-fill p-[3px]', disabled && 'opacity-50', className)}>
+      {options.map((o) => {
+        const on = o.value === value
+        return (
+          <button key={o.value} role="radio" aria-checked={on} disabled={disabled} onClick={() => onChange(o.value)} className="relative min-h-11 flex-1 rounded-[8px] text-[15px] font-medium">
+            {on && <motion.span layoutId="seg-thumb" className="absolute inset-0 rounded-[8px] bg-thumb shadow-[0_3px_8px_rgb(0_0_0/0.12),0_3px_1px_rgb(0_0_0/0.04)]" />}
+            <span className="relative">{o.label}</span>
+          </button>
+        )
+      })}
     </div>
   )
 }
 
-function IconButton({ label, children, disabled, onClick }: { label: string; children: ReactNode; disabled?: boolean; onClick: () => void }) {
+function IconButton({ label, children, disabled, onClick, active }: { label: string; children: ReactNode; disabled?: boolean; onClick: () => void; active?: boolean }) {
   return (
     <button
       aria-label={label}
       title={label}
       onClick={onClick}
       disabled={disabled}
-      className="grid size-11 place-items-center rounded-full border border-line text-ink-2 hover:border-[#3a3e45] hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+      className={cn('grid size-11 shrink-0 place-items-center rounded-full disabled:opacity-30', active ? 'text-rec' : 'text-tint hover:bg-fill')}
     >
       {children}
     </button>
   )
 }
 
-function UploadButton({ label, disabled, onFile, small }: { label: string; disabled: boolean; onFile: (f: File) => void; small?: boolean }) {
+function UploadButton({ label, disabled, onFile }: { label: string; disabled: boolean; onFile: (f: File) => void }) {
   const input = useRef<HTMLInputElement>(null)
   return (
     <>
-      <button
-        aria-label={label}
-        title={label}
-        disabled={disabled}
-        onClick={() => input.current?.click()}
-        className={cn(
-          'grid place-items-center rounded-full border border-line text-ink-2 hover:border-[#3a3e45] hover:text-ink disabled:cursor-not-allowed disabled:opacity-40',
-          small ? 'size-11' : 'size-12',
-        )}
-      >
-        <Upload className="size-4" aria-hidden />
-      </button>
+      <IconButton label={label} disabled={disabled} onClick={() => input.current?.click()}>
+        <Upload className="size-5" />
+      </IconButton>
       <input
         ref={input}
         type="file"
@@ -601,26 +523,37 @@ function UploadButton({ label, disabled, onFile, small }: { label: string; disab
   )
 }
 
-function MixToggle({ icon, label, on, onChange }: { icon: ReactNode; label: string; on: boolean; onChange: (v: boolean) => void }) {
+function ListToggle({ label, detail, on, onChange }: { label: string; detail: ReactNode; on: boolean; onChange: (v: boolean) => void }) {
   return (
-    <div className="flex items-center gap-3 text-ink-2">
-      <span className="text-muted">{icon}</span>
-      <Toggle label={label} isSelected={on} onChange={onChange} size="md" />
+    <div className="flex min-h-[60px] items-center justify-between gap-3 border-t border-sep px-4 py-2">
+      <div className="min-w-0">
+        <p className="text-[17px] font-medium">{label}</p>
+        <p className="truncate text-[13px] text-ink-2">{detail}</p>
+      </div>
+      <Toggle aria-label={`Play ${label.toLowerCase()}`} isSelected={on} onChange={onChange} size="md" />
     </div>
   )
 }
 
-function LevelMeter({ level }: { level: number }) {
+/** Continuous feedback while recording: the mic level drawn as it arrives. */
+function LiveWave({ levels }: { levels: number[] }) {
+  const n = 80
+  const padded = Array<number>(Math.max(0, n - levels.length)).fill(0).concat(levels)
   return (
-    <div className="mt-3 h-1 overflow-hidden rounded-full bg-surface-2" aria-hidden>
-      <div className="h-full w-full origin-left rounded-full bg-rec transition-transform duration-75 ease-linear" style={{ transform: `scaleX(${Math.min(1, level * 4)})` }} />
-    </div>
+    <svg viewBox={`0 0 ${n * 4} 40`} className="h-10 w-full" preserveAspectRatio="none" aria-hidden>
+      {padded.map((l, i) => {
+        const h = Math.max(2, Math.min(40, l * 260))
+        return <rect key={i} x={i * 4} y={20 - h / 2} width={2} height={h} rx={1} fill="var(--red)" opacity={0.35 + 0.65 * (i / n)} />
+      })}
+    </svg>
   )
 }
+
+// ---------------------------------------------------------------- timelines
 
 function GridLines({ grid, height }: { grid: Grid; height: number }) {
   const lines = []
-  for (let s = 0; s <= totalSteps(grid); s += 4) {
+  for (let s = 4; s < totalSteps(grid); s += 4) {
     lines.push(<line key={s} x1={s} x2={s} y1={0} y2={height} className={s % STEPS_PER_BAR === 0 ? 'bar' : 'beat'} />)
   }
   return <>{lines}</>
@@ -634,20 +567,20 @@ function Playhead({ x, height }: { x: number | null; height: number }) {
 function DrumGrid({ hits, grid, playhead, onToggle }: { hits: DrumHit[]; grid: Grid; playhead: number | null; onToggle: (step: number, type: DrumType) => void }) {
   const steps = totalSteps(grid)
   const rowH = 1.4
-  // Rows top→bottom like a drum machine: hat, snare, kick
-  const rows: DrumType[] = ['hat', 'snare', 'kick']
+  const rows: DrumType[] = ['hat', 'snare', 'kick'] // top→bottom, like a drum machine
+  const names: Record<DrumType, string> = { hat: 'Hat', snare: 'Snare', kick: 'Kick' }
   const h = rowH * rows.length
   return (
-    <div className="flex gap-2">
-      <div className="flex w-10 shrink-0 flex-col justify-around py-1 text-[11px] font-medium uppercase tracking-wider text-muted" aria-hidden>
+    <div className="flex gap-3">
+      <div className="flex w-10 shrink-0 flex-col justify-around text-[11px] text-ink-2" aria-hidden>
         {rows.map((r) => (
-          <span key={r}>{r}</span>
+          <span key={r}>{names[r]}</span>
         ))}
       </div>
-      <svg className="roll h-[120px] w-full rounded-lg" viewBox={`0 0 ${steps} ${h}`} preserveAspectRatio="none" role="img" aria-label={`Drum pattern, ${hits.length} hits`}>
+      <svg className="roll h-[96px] w-full" viewBox={`0 0 ${steps} ${h}`} preserveAspectRatio="none" role="img" aria-label={`Drum pattern with ${hits.length} hits`}>
         {rows.map((t, row) =>
           Array.from({ length: steps }, (_, s) => (
-            <rect key={`${t}${s}`} x={s + 0.1} y={row * rowH + 0.15} width={0.8} height={rowH - 0.3} rx={0.15} className="cell" onClick={() => onToggle(s, t)} />
+            <rect key={`${t}${s}`} x={s + 0.12} y={row * rowH + 0.2} width={0.76} height={rowH - 0.4} rx={0.2} className="cell" onClick={() => onToggle(s, t)} />
           )),
         )}
         {hits.map((x, i) => {
@@ -656,37 +589,24 @@ function DrumGrid({ hits, grid, playhead, onToggle }: { hits: DrumHit[]; grid: G
           return (
             <rect
               key={i}
-              x={x.step + 0.1}
-              y={row * rowH + 0.15}
-              width={sub ? 0.4 : 0.8}
-              height={rowH - 0.3}
-              rx={0.15}
-              className={`hit ${x.type}`}
-              opacity={0.4 + 0.6 * (x.velocity ?? 0.8)}
+              x={x.step + 0.12}
+              y={row * rowH + 0.2}
+              width={sub ? 0.38 : 0.76}
+              height={rowH - 0.4}
+              rx={0.2}
+              className="hit"
+              opacity={0.35 + 0.65 * (x.velocity ?? 0.8)}
               onClick={() => Number.isInteger(x.step) && onToggle(x.step, x.type)}
             />
           )
         })}
-        <GridLines grid={grid} height={h} />
         <Playhead x={playhead} height={h} />
       </svg>
     </div>
   )
 }
 
-function NoteRoll({
-  notes,
-  grid,
-  playhead,
-  animateKey,
-  reducedMotion,
-}: {
-  notes: Note[]
-  grid: Grid
-  playhead: number | null
-  animateKey?: unknown
-  reducedMotion?: boolean
-}) {
+function NoteRoll({ notes, grid, playhead, animateKey, label, compact }: { notes: Note[]; grid: Grid; playhead: number | null; animateKey?: unknown; label: string; compact?: boolean }) {
   const steps = totalSteps(grid)
   const pitches = notes.map((n) => n.midi)
   const lo = notes.length ? Math.min(...pitches) - 2 : 58
@@ -696,23 +616,29 @@ function NoteRoll({
   const h = rows * rowH
   const svg = useRef<SVGSVGElement>(null)
 
-  // anime.js: when a new take lands, notes drop onto the roll one after another.
-  // A rare, earned moment, so a little delight is fine; skipped under reduced motion.
+  // When a new take lands, the notes fade in left to right, in the order you hummed them.
   useEffect(() => {
-    if (!animateKey || reducedMotion || !svg.current) return
+    if (!animateKey || !svg.current || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     const els = svg.current.querySelectorAll('.note')
     if (!els.length) return
-    const a = animate(els, { opacity: [0, 1], translateY: [-0.6, 0], delay: stagger(28), duration: 420, ease: 'outExpo' })
+    const a = animate(els, { opacity: [0, 1], delay: stagger(18), duration: 260, ease: 'outQuad' })
     return () => {
       a.revert()
     }
-  }, [animateKey, reducedMotion])
+  }, [animateKey])
 
   return (
-    <svg ref={svg} className="roll h-[120px] w-full rounded-lg bg-[#111316]" viewBox={`0 0 ${steps} ${h}`} preserveAspectRatio="none" role="img" aria-label={notes.length ? `${notes.length} notes` : 'No notes yet'}>
+    <svg
+      ref={svg}
+      className={cn('roll w-full', compact ? 'h-[72px]' : 'h-[120px]')}
+      viewBox={`0 0 ${steps} ${h}`}
+      preserveAspectRatio="none"
+      role="img"
+      aria-label={notes.length ? `${label}: ${notes.length} notes` : `${label}: empty`}
+    >
       <GridLines grid={grid} height={h} />
       {notes.map((n, i) => (
-        <rect key={i} x={n.step + 0.05} y={(hi - n.midi) * rowH} width={n.length - 0.1} height={rowH} rx={Math.min(0.3, rowH / 2)} className="note">
+        <rect key={i} x={n.step + 0.06} y={(hi - n.midi) * rowH} width={n.length - 0.12} height={rowH} rx={Math.min(0.25, rowH / 2)} className="note">
           <title>{noteName(n.midi)}</title>
         </rect>
       ))}

@@ -49,9 +49,9 @@ export const ToggleBase = ({ className, isHovered, isDisabled, isFocusVisible, i
     return (
         <div
             className={cx(
-                "shrink-0 cursor-pointer rounded-full bg-track ring-[0.5px] ring-line outline-accent transition duration-150 ease-linear ring-inset",
-                isSelected && "bg-accent",
-                isSelected && isHovered && "bg-accent-hover",
+                "shrink-0 cursor-pointer rounded-full bg-track ring-[0.5px] ring-line outline-tint transition duration-150 ease-linear ring-inset",
+                isSelected && "bg-switch",
+                isSelected && isHovered && "bg-switch",
                 isDisabled && "cursor-not-allowed opacity-50",
                 isFocusVisible && "outline-2 outline-offset-2",
 
