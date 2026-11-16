@@ -1,45 +1,124 @@
-:root {
-  --bg: #f6f5fb;
-  --card: #ffffff;
-  --text: #17151f;
-  --muted: #6b6878;
-  --border: #e3e1ec;
-  --cell: #f0eef6;
-  --roll-bg: #faf9fd;
-  --accent: #6d4aff;
-  --accent-soft: #ece7ff;
-  --rec: #e5484d;
-  --rec-soft: #fde8e8;
-  --kick: #6d4aff;
-  --snare: #e5484d;
-  --hat: #f5a524;
-  color-scheme: light dark;
-  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-  line-height: 1.45;
-  color: var(--text);
+@import 'tailwindcss';
+@plugin 'tailwindcss-react-aria-components';
+
+@custom-variant dark (&:is(.dark *));
+
+/* Ghost Band design tokens — "studio hardware": warm near-black, amber signal light.
+   Deliberately not violet (taste-skill rule) and dark-first like a DAW. */
+@theme {
+  --font-display: 'Bricolage Grotesque', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --text-md: 1rem;
+  --text-md--line-height: 1.5rem;
+
+  --color-ground: #0c0d0f;
+  --color-surface: #141619;
+  --color-surface-2: #1b1e22;
+  --color-line: #26292e;
+  --color-ink: #f2efe8;
+  --color-ink-2: #c4c0b6;
+  --color-muted: #8f8b82;
+  --color-accent: #ffb224;
+  --color-accent-hover: #ffc14f;
+  --color-accent-ink: #1c1405;
+  --color-rec: #ff4d3d;
+  --color-mint: #5ee6a8;
+  --color-kick: #ffb224;
+  --color-snare: #ff6b5b;
+  --color-hat: #5ee6a8;
+  --color-track: #2a2d33;
+  --color-knob: #f2efe8;
+
+  /* Untitled UI badge utility colours, mapped to the palette */
+  --color-utility-brand-50: rgb(255 178 36 / 0.12);
+  --color-utility-brand-200: rgb(255 178 36 / 0.3);
+  --color-utility-brand-500: #ffb224;
+  --color-utility-brand-700: #ffd28a;
+  --color-utility-neutral-50: rgb(255 255 255 / 0.05);
+  --color-utility-neutral-200: rgb(255 255 255 / 0.12);
+  --color-utility-neutral-500: #8f8b82;
+  --color-utility-neutral-700: #c4c0b6;
+  --color-utility-green-50: rgb(94 230 168 / 0.1);
+  --color-utility-green-200: rgb(94 230 168 / 0.3);
+  --color-utility-green-500: #5ee6a8;
+  --color-utility-green-700: #a6f3cf;
+  --color-utility-red-50: rgb(255 77 61 / 0.1);
+  --color-utility-red-200: rgb(255 77 61 / 0.3);
+  --color-utility-red-500: #ff4d3d;
+  --color-utility-red-700: #ffaaa1;
+
+  --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out-strong: cubic-bezier(0.77, 0, 0.175, 1);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #111017;
-    --card: #1a1922;
-    --text: #f1f0f6;
-    --muted: #9b98a8;
-    --border: #2d2b38;
-    --cell: #22212c;
-    --roll-bg: #15141c;
-    --accent: #8b6cff;
-    --accent-soft: #2a2240;
-    --rec-soft: #3a1a1c;
+@theme inline {
+  --animate-ripple: ripple var(--duration, 2s) ease calc(var(--i, 0) * 0.2s) infinite;
+  @keyframes ripple {
+    0%,
+    100% {
+      transform: translate(-50%, -50%) scale(1);
+    }
+    50% {
+      transform: translate(-50%, -50%) scale(0.9);
+    }
   }
 }
 
-* {
-  box-sizing: border-box;
+:root {
+  --foreground: var(--color-rec); /* Magic UI Ripple ring colour */
+  color-scheme: dark;
 }
 
+html,
 body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--text);
+  background: var(--color-ground);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Press feedback on every button (Emil: 0.97 on :active) */
+button:not(:disabled),
+[role='button']:not([aria-disabled='true']) {
+  transition: transform 160ms var(--ease-out-strong), background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease;
+}
+button:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* Piano roll / drum grid SVGs */
+.roll .beat { stroke: var(--color-line); stroke-width: 0.04; }
+.roll .bar { stroke: #3a3e45; stroke-width: 0.08; }
+.roll .playhead { stroke: var(--color-rec); stroke-width: 0.2; }
+.roll .cell { fill: #1f2226; cursor: pointer; transition: fill 120ms ease; }
+@media (hover: hover) and (pointer: fine) {
+  .roll .cell:hover { fill: #2c3036; }
+}
+.roll .hit { cursor: pointer; }
+.roll .hit.kick { fill: var(--color-kick); }
+.roll .hit.snare { fill: var(--color-snare); }
+.roll .hit.hat { fill: var(--color-hat); }
+.roll .note { fill: var(--color-accent); }
+
+/* "Listening…" equalizer — adapted from Uiverse.io by JkHuger (MIT), transform-only */
+.eq { display: inline-flex; align-items: center; gap: 3px; height: 18px; }
+.eq i { display: block; width: 3px; height: 100%; border-radius: 2px; background: currentColor; animation: eq-a 0.3s infinite alternate; transform-origin: center; }
+.eq i:nth-child(2) { animation-name: eq-b; animation-delay: 0.2s; }
+.eq i:nth-child(3) { animation-name: eq-c; animation-delay: 0.23s; animation-duration: 0.4s; }
+.eq i:nth-child(4) { animation-name: eq-d; animation-delay: 0.1s; }
+.eq i:nth-child(5) { animation-delay: 0.5s; }
+@keyframes eq-a { from { transform: scaleY(1); } to { transform: scaleY(0.5); } }
+@keyframes eq-b { from { transform: scaleY(0.3); } to { transform: scaleY(0.6); } }
+@keyframes eq-c { from { transform: scaleY(0.6); } to { transform: scaleY(0.8); } }
+@keyframes eq-d { from { transform: scaleY(0.2); } to { transform: scaleY(0.5); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .eq i { animation: none; transform: scaleY(0.6); }
+  button:not(:disabled):active { transform: none; }
 }
