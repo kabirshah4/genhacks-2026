@@ -1,4 +1,4 @@
-// Shared types for the Ghost Band engine. Pure data, no browser APIs.
+// Shared types for the Murmur engine. Pure data, no browser APIs.
 
 export type Grid = {
   bpm: number

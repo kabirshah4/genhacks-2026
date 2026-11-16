@@ -1,4 +1,4 @@
-// HB-1 shell: title, numbered tab strip (desktop) / bottom tab bar (phone), and the screens.
+// MR-1 shell: title, numbered tab strip (desktop) / bottom tab bar (phone), and the screens.
 // Phase 1 look test: screens show sample content; the engine and audio get wired in Phase 3.
 
 import { useEffect, useState, type KeyboardEvent } from 'react'
@@ -50,9 +50,9 @@ export default function App() {
 
       <div className="relative mx-auto max-w-[1440px] px-4 pb-28 pt-6 sm:px-9 sm:pb-16 sm:pt-9">
         <header className="flex items-end justify-between gap-4">
-          <h1 className="display text-[56px] sm:text-[104px]">Ghost Band</h1>
+          <h1 className="display text-[56px] sm:text-[104px]">Murmur</h1>
           <div className="mb-2 hidden text-right sm:block">
-            <p className="label">hb-1 · hum-to-beat machine</p>
+            <p className="label">mr-1 · hum-to-beat machine</p>
             <p className="label text-ink-3">phase 2 · desk</p>
           </div>
         </header>

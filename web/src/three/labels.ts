@@ -50,7 +50,7 @@ function centered(g: CanvasRenderingContext2D, text: string, y: number, font: st
 function details(g: CanvasRenderingContext2D, info: LabelInfo, ink: string, sub: string) {
   centered(g, `${info.keyName ?? ''}  ·  ${info.bpm} BPM`, 730, `600 40px ${SYS}`, ink, 2)
   if (info.chords) centered(g, info.chords, 790, `500 34px ${SYS}`, sub, 1)
-  centered(g, 'GHOST BAND', 880, `700 22px ${SYS}`, sub, 8)
+  centered(g, 'MURMUR', 880, `700 22px ${SYS}`, sub, 8)
 }
 
 function blank(g: CanvasRenderingContext2D, info: LabelInfo) {

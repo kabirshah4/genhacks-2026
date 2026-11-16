@@ -1,6 +1,6 @@
 @import 'tailwindcss';
 
-/* HB-1 design tokens: light product shot, near-black ink, one orange.
+/* MR-1 design tokens: light product shot, near-black ink, one orange.
    Clean machine, raw page: hairlines, a visible grid, big condensed numerals. */
 @theme {
   --font-display: 'Archivo', 'Helvetica Neue', Arial, sans-serif;

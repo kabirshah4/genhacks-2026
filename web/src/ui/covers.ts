@@ -3,12 +3,13 @@
 
 import { useSyncExternalStore } from 'react'
 
-const KEY = 'ghostband.covers.v1'
+const KEY = 'murmur.covers.v1'
+const OLD_KEY = 'ghostband.covers.v1' // the app's earlier name: carry covers over
 type Covers = Record<string, string> // disc uid → PNG data URL
 
 let covers: Covers = (() => {
   try {
-    return JSON.parse(localStorage.getItem(KEY) ?? '{}') as Covers
+    return JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(OLD_KEY) ?? '{}') as Covers
   } catch {
     return {}
   }
