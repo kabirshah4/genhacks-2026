@@ -10,7 +10,7 @@ import { createPlaylist, deleteDisc, getLibrary, deletePlaylist, deleteTake, set
 import { BARS, deckDisc, discMusic, styleName } from '@/store/music.ts'
 import { download, partsToMidi } from '@/store/midi.ts'
 import { CoverEditor } from './CoverEditor.tsx'
-import { DiscArt, DrumGrid, Fader, Fig, Key, PianoRoll, Waveform, cx } from './parts.tsx'
+import { DiscArt, DrumGrid, Fader, Fig, Key, MicMeter, PianoRoll, Waveform, cx } from './parts.tsx'
 
 const Machine3D = lazy(() => import('./Machine3D.tsx'))
 
@@ -274,6 +274,7 @@ export function PlayerScreen() {
           </Key>
           {!rec.busy && <Key onClick={() => void onSample()}>no mic? sample hum</Key>}
         </div>
+        {rec.busy && <MicMeter className="mt-3" />}
         <p role="status" className={cx('label mt-2', rec.error ? 'text-signal' : 'text-ink')}>
           {rec.error ?? (note === 'nothing heard' ? 'nothing heard: hum a little louder, closer to the mic' : '')}
         </p>
@@ -487,6 +488,7 @@ export function RecordingsScreen() {
   }
   const use = async (t: Take) => {
     if (t.kind === 'hum' && t.notes) {
+      if (!t.notes.length) return setMsg('no notes in that take: play it to hear what the mic picked up')
       const d = await burnNotes(t.notes, { bpm: t.bpm ?? 85, style: 'lofi', title: t.title, takeId: t.id })
       return setMsg(`burned “${d.title}” · it's in your crate`)
     }
@@ -505,6 +507,7 @@ export function RecordingsScreen() {
           <Key signal onClick={() => void recordHum()}>
             {rec.status ?? '● record a hum'}
           </Key>
+          {rec.busy && <MicMeter />}
           <Key onClick={() => file.current?.click()}>import file</Key>
           <input
             ref={file}
@@ -666,6 +669,7 @@ export function StudioScreen() {
           {rec.error ?? rec.status}
         </p>
       )}
+      {rec.busy && <MicMeter className="mt-2" />}
       <div className="mt-4 border-t border-ink">
         {rows.map((r) => (
           <div key={r.name} className="grid items-center gap-x-6 gap-y-3 border-b border-ink py-4 md:grid-cols-[140px_1fr_auto]">

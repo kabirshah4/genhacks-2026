@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, type ReactNode } from 'react'
 import { drawLabel, type LabelInfo } from '@/three/labels.ts'
+import { useMicLevel } from './recording.ts'
 import { STEPS_PER_BAR, totalSteps, type DrumHit, type DrumType, type Grid, type Note } from '@/engine/types.ts'
 
 export function cx(...c: (string | false | null | undefined)[]) {
@@ -247,6 +248,24 @@ export function Fader({
         </div>
       </div>
       {horizontal ? <span className="w-12 shrink-0 text-right text-[12px] font-medium tabular-nums">{format(value)}</span> : <span className="label">{label}</span>}
+    </div>
+  )
+}
+
+/** Live mic meter for recording: 12 segments, -50 dB to -10 dB. */
+export function MicMeter({ className }: { className?: string }) {
+  const rms = useMicLevel()
+  const db = rms > 0 ? 20 * Math.log10(rms) : -100
+  const lit = Math.round(Math.min(1, Math.max(0, (db + 50) / 40)) * 12)
+  return (
+    <div className={cx('flex items-center gap-2', className)} role="meter" aria-label="Microphone level" aria-valuemin={0} aria-valuemax={12} aria-valuenow={lit}>
+      <span className="label">mic</span>
+      <span className="flex gap-[2px]" aria-hidden>
+        {Array.from({ length: 12 }, (_, i) => (
+          <span key={i} className={cx('h-3 w-2', i < lit ? (i >= 10 ? 'bg-signal' : 'bg-ink') : 'bg-faint')} />
+        ))}
+      </span>
+      <span className="label text-ink-3">{lit < 2 ? 'hum louder' : lit >= 11 ? 'too loud' : ''}</span>
     </div>
   )
 }

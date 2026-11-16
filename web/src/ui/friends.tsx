@@ -11,7 +11,7 @@ import { analyzeDrums, analyzePitched } from '@/engine/analyze.ts'
 import { STYLES } from '@/engine/styles.ts'
 import { saveDisc, uid, type Disc } from '@/store/library.ts'
 import { BARS, discMusic } from '@/store/music.ts'
-import { DrumGrid, Fader, Fig, Key, PianoRoll, cx } from './parts.tsx'
+import { DrumGrid, Fader, Fig, Key, MicMeter, PianoRoll, cx } from './parts.tsx'
 import { sampleHum, useRecorder } from './recording.ts'
 import { createRoom, useRoom, type RoomPart, type RoomState } from './rooms.ts'
 
@@ -269,6 +269,7 @@ function RoomView({ code, name, onLeave }: { code: string; name: string; onLeave
       <p role="status" className={cx('label', turnBy || rec.status ? 'text-signal' : 'text-ink-2')}>
         {rec.status ?? (s.turn ? `${turnBy} is recording the ${PART_INFO[s.turn.part].name}…` : (msg ?? rec.error ?? 'claim a part, then record it over the others'))}
       </p>
+      {rec.busy && <MicMeter />}
 
       {/* the three parts */}
       <section className="grid gap-4 lg:grid-cols-3" aria-label="Parts">

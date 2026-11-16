@@ -1,0 +1,14 @@
+{
+  "yinThreshold": 0.15,
+  "gateRatio": 0.08,
+  "gateFloor": 0.004,
+  "medianHalf": 4,
+  "minNoteSec": 0.07,
+  "jumpSemitones": 0.5,
+  "jumpFrames": 6,
+  "rearticulate": 0.2,
+  "octaveFix": 0,
+  "_trainedOn": "HumTrans sample (CC BY-NC 4.0) + vocadito (CC BY 4.0)",
+  "_testScore": 0.711,
+  "_handPickedTestScore": 0.701
+}

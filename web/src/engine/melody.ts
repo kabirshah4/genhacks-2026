@@ -9,14 +9,12 @@
 import type { PitchFrame } from './pitch.ts'
 import { type Grid, type Note, stepSeconds, totalSteps } from './types.ts'
 import { median } from './dsp.ts'
+import { PARAMS, type HumParams } from './params.ts'
 
-type Segment = { start: number; end: number; pitches: number[] }
+export type Segment = { start: number; end: number; pitches: number[] }
 
-const MIN_NOTE_SEC = 0.07
-const JUMP_SEMITONES = 0.8
-const JUMP_FRAMES = 3
-
-export function segmentNotes(frames: PitchFrame[]): Segment[] {
+export function segmentNotes(frames: PitchFrame[], p: HumParams = PARAMS): Segment[] {
+  const { minNoteSec: MIN_NOTE_SEC, jumpSemitones: JUMP_SEMITONES, jumpFrames: JUMP_FRAMES } = p
   const segs: Segment[] = []
   let cur: Segment | null = null
   let curPeak = 0
@@ -41,7 +39,7 @@ export function segmentNotes(frames: PitchFrame[]): Segment[] {
       continue
     }
     // Re-articulation of the same pitch: volume dips then rises again ("da-da").
-    if (f.rms < curPeak * 0.3) {
+    if (f.rms < curPeak * p.rearticulate) {
       close()
       continue
     }
@@ -68,7 +66,20 @@ export function segmentNotes(frames: PitchFrame[]): Segment[] {
     cur.end = f.time
   }
   close()
+  if (p.octaveFix) fixOctaves(segs)
   return segs
+}
+
+/** A note ~an octave from the median of its neighbours is almost always a tracking error. */
+function fixOctaves(segs: Segment[]) {
+  const mids = segs.map((s) => median(s.pitches))
+  segs.forEach((s, i) => {
+    const near = mids.slice(Math.max(0, i - 3), i).concat(mids.slice(i + 1, i + 4))
+    if (near.length < 2) return
+    const d = mids[i] - median(near)
+    const shift = d > 9 ? -12 : d < -9 ? 12 : 0
+    if (shift) s.pitches = s.pitches.map((m) => m + shift)
+  })
 }
 
 /** Quantize segments to the grid. `gridStart` = seconds into the buffer where step 0 sits. */

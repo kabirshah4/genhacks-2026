@@ -18,7 +18,11 @@ async function keepTake(kind: Take['kind'], samples: Float32Array, sr: number, s
 /** Analyse a hum; if it has notes, save the take and burn a new disc. Returns null if nothing was heard. */
 export async function burnHum(samples: Float32Array, sr: number, gridStart: number, o: { bpm: number; style: StyleId; title?: string }): Promise<Disc | null> {
   const melody = analyzePitched(samples, sr, { bpm: o.bpm, bars: BARS }, gridStart)
-  if (!melody.length) return null
+  if (!melody.length) {
+    // keep it anyway, so you can play back what the mic actually picked up
+    await keepTake('hum', samples, sr, 'nothing heard', { notes: [], bpm: o.bpm })
+    return null
+  }
   const song = arrange(melody, [], { bpm: o.bpm, bars: BARS })
   const title = o.title ?? nextTitle()
   const take = await keepTake('hum', samples, sr, `${melody.length} notes · ${song.key.name}`, { notes: melody, bpm: o.bpm }, title)
