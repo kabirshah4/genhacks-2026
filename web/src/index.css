@@ -77,7 +77,34 @@ body {
   outline-offset: 2px;
 }
 
+/* genre preview: a thin bar that fills while the preview plays */
+@keyframes preview-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+.preview-fill {
+  animation: preview-fill linear forwards;
+}
+
+/* undo toast: slides up a little */
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px); /* x-centering uses the separate `translate` property */
+  }
+}
+.toast-in {
+  animation: toast-in 160ms var(--ease-machine);
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .toast-in {
+    animation: none;
+  }
   .key:not(:disabled):active {
     transform: none;
   }

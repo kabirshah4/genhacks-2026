@@ -51,24 +51,37 @@ function learnedDrums(group: 'lofi' | 'boombap', bars: number, rand: () => numbe
   return out
 }
 
-export type StyleId = 'lofi' | 'trap' | 'boombap'
+export type StyleId = 'lofi' | 'trap' | 'boombap' | 'house' | 'drill' | 'afrobeats' | 'rnb'
 
 export type StyleInfo = {
   id: StyleId
   name: string
   emoji: string
-  blurb: string
+  blurb: string // one plain line, shown in the genre picker
   swing: number // fraction of a 16th that off-beat 16ths are delayed
   suggestedBpm: number
+  tempo: [number, number] // a hum outside this range is pulled to its nearest edge
+  /** learned = real drummers (grooves.json), written = hand-written variations, fixed = one groove */
+  groove: 'learned' | 'written' | 'fixed'
 }
 
 export const STYLES: StyleInfo[] = [
-  { id: 'lofi', name: 'Lo-fi', emoji: '🌙', blurb: 'Lazy swing, warm keys, dusty drums', swing: 0.3, suggestedBpm: 80 },
-  { id: 'trap', name: 'Trap', emoji: '🔥', blurb: '808s, hi-hat rolls, half-time snare', swing: 0, suggestedBpm: 70 },
-  { id: 'boombap', name: 'Boom Bap', emoji: '📼', blurb: 'Hard kicks, piano stabs, head-nod swing', swing: 0.2, suggestedBpm: 90 },
+  { id: 'lofi', name: 'Lo-fi', emoji: '🌙', blurb: 'Lazy swing, warm keys, dusty drums', swing: 0.3, suggestedBpm: 80, tempo: [70, 92], groove: 'learned' },
+  { id: 'trap', name: 'Trap', emoji: '🔥', blurb: '808s, hi-hat rolls, half-time snare', swing: 0, suggestedBpm: 70, tempo: [60, 78], groove: 'fixed' },
+  { id: 'boombap', name: 'Boom Bap', emoji: '📼', blurb: 'Hard kicks, piano stabs, head-nod swing', swing: 0.2, suggestedBpm: 90, tempo: [84, 98], groove: 'learned' },
+  { id: 'house', name: 'House', emoji: '🪩', blurb: 'Kick on every beat, open hats, piano stabs', swing: 0.08, suggestedBpm: 122, tempo: [118, 128], groove: 'written' },
+  { id: 'drill', name: 'Drill', emoji: '🌧️', blurb: 'Dark piano, sliding 808s, bouncy late snares', swing: 0, suggestedBpm: 70, tempo: [68, 74], groove: 'written' },
+  { id: 'afrobeats', name: 'Afrobeats', emoji: '🌴', blurb: 'Bouncy drums, shaker and congas, bright marimba', swing: 0.12, suggestedBpm: 104, tempo: [98, 112], groove: 'written' },
+  { id: 'rnb', name: 'R&B', emoji: '🕯️', blurb: 'Slow and smooth: soft keys, finger snaps, round bass', swing: 0.18, suggestedBpm: 72, tempo: [64, 82], groove: 'written' },
 ]
 
 export const styleInfo = (id: StyleId) => STYLES.find((s) => s.id === id)!
+
+/** The tempo a hum gets in a style: as hummed if it fits, otherwise the nearest edge of the style's range. */
+export function bpmFor(style: StyleId, hummedBpm: number): number {
+  const [lo, hi] = styleInfo(style).tempo
+  return Math.min(hi, Math.max(lo, Math.round(hummedBpm)))
+}
 
 export type Beat = {
   drums: DrumHit[]
@@ -173,14 +186,137 @@ function boombap(_key: Key, chords: Chord[], _melody: Note[], bars: number, rand
   return { drums, bass, chords: ch }
 }
 
+// ---------- hand-written styles (general genre conventions, not copied from any song)
+// Each has a few variations; the seed picks one, so "new groove" re-rolls them.
+
+const pick = <T,>(xs: T[], rand: () => number): T => xs[Math.floor(rand() * xs.length)]
+const ninthPc = (key: Key, rootPc: number) => {
+  const pcs = scalePcs(key)
+  return pcs[(pcs.indexOf(rootPc) + 1) % 7]
+}
+
+function house(key: Key, chords: Chord[], _melody: Note[], bars: number, rand: () => number): Beat {
+  const drums: DrumHit[] = []
+  const bass: Note[] = []
+  const ch: ChordEvent[] = []
+  // hats: X = open hat (long), o = closed (short) — the house kit picks by velocity
+  const hats = pick(['..X...X...X...X.', 'o.Xoo.Xoo.Xoo.Xo'], rand)
+  const stabs = pick([[[0, 2], [3, 2], [6, 2], [10, 2], [12, 2]], [[0, 6], [6, 2], [10, 2], [14, 2]]], rand)
+  const walk = rand() < 0.5
+  for (let b = 0; b < bars; b++) {
+    const base = b * 16
+    const last = b === bars - 1
+    pattern('kick', b, 'X...X...X...X...', drums) // four on the floor
+    pattern('snare', b, last ? '....X.......X.xX' : '....X.......X...', drums) // clap on 2 and 4, a little fill at the end
+    pattern('hat', b, hats, drums)
+    const c = chords[b]
+    const v = voice([...c.pcs, seventhPc(key, c.rootPc)], 55)
+    for (const [s, len] of stabs) ch.push({ step: base + s, length: len, midis: v })
+    const root = bassNote(c.rootPc, 33)
+    // off-beat bass: the "and" of every beat
+    ;[2, 6, 10, 14].forEach((s, i) => bass.push(n(base + s, 2, walk && i === 2 ? bassNote(fifthPc(c), 33) : root)))
+  }
+  return { drums, bass, chords: ch }
+}
+
+function drill(_key: Key, chords: Chord[], _melody: Note[], bars: number, rand: () => number): Beat {
+  const drums: DrumHit[] = []
+  const bass: Note[] = []
+  const ch: ChordEvent[] = []
+  const kickB = pick(['X..x......X.....', 'X.....x...X..x..', 'X.........X...x.'], rand)
+  for (let b = 0; b < bars; b++) {
+    const base = b * 16
+    const odd = b % 2 === 1
+    const kicks = odd ? kickB : 'X.........X.....'
+    pattern('kick', b, kicks, drums)
+    // half-time snare on beat 3, plus the late bounce snare every other bar
+    pattern('snare', b, odd ? '........X....x..' : '........X.......', drums)
+    // 8th-note hats with triplet flurries on the odd bars
+    for (let i = 0; i < 16; i += 2) {
+      if (odd && i >= 8 && i < 12) continue
+      drums.push({ step: base + i, type: 'hat', velocity: i % 4 === 0 ? 0.85 : 0.55 })
+    }
+    if (odd) for (let t = 0; t < 6; t++) drums.push({ step: base + 8 + (t * 2) / 3, type: 'hat', velocity: 0.45 + (t % 3) * 0.15 })
+    // sliding 808: each kick holds until the next; the last one in odd bars slides to the fifth
+    const c = chords[b]
+    const at = [...kicks].flatMap((x, i) => (x === '.' ? [] : [i]))
+    at.forEach((k, i) => {
+      const end = at[i + 1] ?? 16
+      const slide = odd && i === at.length - 1
+      bass.push(n(base + k, end - k, bassNote(slide ? fifthPc(c) : c.rootPc, 28)))
+    })
+    // dark piano: chord, then a re-hit on the "and" of beat 3
+    const v = voice(c.pcs, 52)
+    ch.push({ step: base, length: 10, midis: v }, { step: base + 10, length: 6, midis: v })
+  }
+  return { drums, bass, chords: ch }
+}
+
+function afrobeats(_key: Key, chords: Chord[], _melody: Note[], bars: number, rand: () => number): Beat {
+  const drums: DrumHit[] = []
+  const bass: Note[] = []
+  const ch: ChordEvent[] = []
+  const kick = pick(['X.....x.X.....x.', 'X..x....X..x..x.'], rand)
+  const conga = pick(['...x..X....x..X.', '..x..X....x.X..x'], rand) // the "snare" voice is a conga in this kit
+  const plucks = pick([[2, 6, 10, 14], [0, 3, 6, 10, 13]], rand)
+  for (let b = 0; b < bars; b++) {
+    const base = b * 16
+    pattern('kick', b, kick, drums)
+    pattern('snare', b, conga, drums)
+    // shaker: every 16th, pushed on the off-beat 8ths
+    for (let i = 0; i < 16; i++) drums.push({ step: base + i, type: 'hat', velocity: i % 4 === 2 ? 0.9 : i % 2 ? 0.5 : 0.35 })
+    const c = chords[b]
+    const root = bassNote(c.rootPc, 33)
+    const fifth = bassNote(fifthPc(c), 33)
+    bass.push(n(base, 3, root), n(base + 3, 3, root), n(base + 6, 2, fifth), n(base + 10, 2, root), n(base + 12, 3, fifth))
+    const v = voice(c.pcs, 57)
+    for (const s of plucks) ch.push({ step: base + s, length: 2, midis: v })
+  }
+  return { drums, bass, chords: ch }
+}
+
+function rnb(key: Key, chords: Chord[], _melody: Note[], bars: number, rand: () => number): Beat {
+  const drums: DrumHit[] = []
+  const bass: Note[] = []
+  const ch: ChordEvent[] = []
+  const kick = pick(['X......x..X.....', 'X.........Xx....', 'X..x......X..x..'], rand)
+  for (let b = 0; b < bars; b++) {
+    const base = b * 16
+    pattern('kick', b, kick, drums)
+    pattern('snare', b, b === bars - 1 ? '....X.......X..o' : '....X.......X...', drums) // finger snaps on 2 and 4
+    pattern('hat', b, 'x.o.x.o.x.o.x.ox', drums)
+    const c = chords[b]
+    // lush 9th chords, strummed (see band.ts), with a soft re-hit
+    const v = voice([...c.pcs, seventhPc(key, c.rootPc), ninthPc(key, c.rootPc)], 52)
+    ch.push({ step: base, length: 10, midis: v }, { step: base + 10, length: 6, midis: v })
+    // round bass: root, the fifth, then a half-step walk into the next chord
+    const next = chords[(b + 1) % bars]
+    bass.push(n(base, 10, bassNote(c.rootPc, 33)), n(base + 10, 4, bassNote(fifthPc(c), 33)), n(base + 14, 2, bassNote(next.rootPc, 34) - 1))
+  }
+  return { drums, bass, chords: ch }
+}
+
 const n = (step: number, length: number, midi: number): Note => ({ step, length, midi, rawMidi: midi })
 
 /** Same hum + same seed → same beat. Change the seed to re-roll the groove. */
 export function makeBeat(style: StyleId, key: Key, chords: Chord[], melody: Note[], bars: number, seed = 0): Beat {
   const hash = melody.reduce((h, n) => (Math.imul(h, 31) + n.step * 131 + n.midi) | 0, seed * 7919 + 17)
   const rand = rng(hash)
-  if (style === 'trap') return trap(key, chords, melody, bars)
-  if (style === 'boombap') return boombap(key, chords, melody, bars, rand)
-  return lofi(key, chords, melody, bars, rand)
+  switch (style) {
+    case 'trap':
+      return trap(key, chords, melody, bars)
+    case 'boombap':
+      return boombap(key, chords, melody, bars, rand)
+    case 'house':
+      return house(key, chords, melody, bars, rand)
+    case 'drill':
+      return drill(key, chords, melody, bars, rand)
+    case 'afrobeats':
+      return afrobeats(key, chords, melody, bars, rand)
+    case 'rnb':
+      return rnb(key, chords, melody, bars, rand)
+    default:
+      return lofi(key, chords, melody, bars, rand)
+  }
 }
 
