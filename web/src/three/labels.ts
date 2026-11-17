@@ -32,6 +32,10 @@ export function drawLabel(info: LabelInfo): HTMLCanvasElement {
   if (!info.burned) blank(g, info)
   else if (info.id === 'lofi') lofi(g, info)
   else if (info.id === 'trap') trap(g, info)
+  else if (info.id === 'house') house(g, info)
+  else if (info.id === 'drill') drill(g, info)
+  else if (info.id === 'afrobeats') afrobeats(g, info)
+  else if (info.id === 'rnb') rnb(g, info)
   else boombap(g, info)
 
   g.restore()
@@ -106,6 +110,59 @@ function boombap(g: CanvasRenderingContext2D, info: LabelInfo) {
   })
   centered(g, 'BOOM BAP', 235, `900 104px ${SYS}`, '#f5ecd9', -3)
   details(g, info, '#f5ecd9', 'rgba(245,236,217,0.65)')
+}
+
+function house(g: CanvasRenderingContext2D, info: LabelInfo) {
+  g.fillStyle = '#1d2a6b'
+  g.fillRect(0, 0, SIZE, SIZE)
+  // four-on-the-floor: four bold dots
+  g.fillStyle = '#7fd3ff'
+  for (let i = 0; i < 4; i++) {
+    g.beginPath()
+    g.arc(C - 180 + i * 120, 350, 26, 0, Math.PI * 2)
+    g.fill()
+  }
+  centered(g, 'HOUSE', 230, `900 140px ${SYS}`, '#f4f4f2', -3)
+  details(g, info, '#f4f4f2', 'rgba(244,244,242,0.6)')
+}
+
+function drill(g: CanvasRenderingContext2D, info: LabelInfo) {
+  g.fillStyle = '#2b2e33'
+  g.fillRect(0, 0, SIZE, SIZE)
+  // rain
+  g.strokeStyle = 'rgba(200,210,220,0.18)'
+  g.lineWidth = 3
+  for (let x = 0; x < SIZE; x += 34) {
+    g.beginPath()
+    g.moveTo(x, ((x * 37) % 300) + 60)
+    g.lineTo(x - 18, ((x * 37) % 300) + 130)
+    g.stroke()
+  }
+  centered(g, 'DRILL', 235, `900 150px ${SYS}`, '#c9d1da', 4)
+  details(g, info, '#e8ecf0', 'rgba(232,236,240,0.55)')
+}
+
+function afrobeats(g: CanvasRenderingContext2D, info: LabelInfo) {
+  g.fillStyle = '#f2c94c'
+  g.fillRect(0, 0, SIZE, SIZE)
+  const bands = ['#1f7a4d', '#e2553b']
+  bands.forEach((col, i) => {
+    g.fillStyle = col
+    g.fillRect(0, 310 + i * 34, SIZE, 20)
+  })
+  centered(g, 'AFROBEATS', 235, `900 96px ${SYS}`, '#173d2a', -2)
+  details(g, info, '#173d2a', 'rgba(23,61,42,0.65)')
+}
+
+function rnb(g: CanvasRenderingContext2D, info: LabelInfo) {
+  g.fillStyle = '#4a1f2e'
+  g.fillRect(0, 0, SIZE, SIZE)
+  g.fillStyle = 'rgba(242,182,160,0.16)'
+  g.beginPath()
+  g.arc(C - 220, 300, 150, 0, Math.PI * 2)
+  g.fill()
+  centered(g, 'R&B', 230, `italic 600 150px ${SERIF}`, '#f2b6a0', -2)
+  details(g, info, '#f6e3da', 'rgba(246,227,218,0.6)')
 }
 
 /** The player's little LCD. */

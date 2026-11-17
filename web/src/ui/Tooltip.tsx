@@ -30,6 +30,9 @@ const TIPS: Array<[RegExp, string | ((m: RegExpMatchArray) => string)]> = [
   [/^\+\s*add$/i, 'Create the playlist'],
   [/^edit (.+)$/i, (m) => `Rename “${m[1]}” or change its cover`],
   // recordings
+  [/^play (.+)$/i, (m) => `Listen to “${m[1]}”`],
+  [/^take name$/i, 'Rename this take'],
+  [/^delete (take.*)$/i, (m) => `Delete “${m[1]}”`],
   [/record a hum/i, 'Start recording from your mic'],
   [/^import file$/i, 'Use an audio file instead of the mic'],
   [/^beatbox$/i, 'Beatbox a drum part with your mouth'],

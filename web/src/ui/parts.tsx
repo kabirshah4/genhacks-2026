@@ -34,7 +34,7 @@ export function Key({
   className?: string
   label?: string
   pressed?: boolean
-  tip?: string
+  tip?: string // short hover hint, shown by the global tooltip (data-tip)
 }) {
   return (
     <button

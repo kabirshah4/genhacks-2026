@@ -37,6 +37,19 @@ export function deckDisc(d: Disc): DeckDisc {
 
 export const styleName = (id: StyleId) => STYLES.find((s) => s.id === id)!.name
 
+/** How long one pass of a disc lasts, e.g. "0:11". */
+export function discLength(bpm: number): string {
+  const secs = Math.round((BARS * 4 * 60) / bpm)
+  return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`
+}
+
+/** "Nov 17, 2026" (and the time, when `withTime`). */
+export function madeOn(at: number, withTime = false): string {
+  const d = new Date(at)
+  const date = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+  return withTime ? `${date}, ${d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : date
+}
+
 // ---------------------------------------------------------------- starter discs
 
 const n = (step: number, length: number, midi: number): Note => ({ step, length, midi, rawMidi: midi })

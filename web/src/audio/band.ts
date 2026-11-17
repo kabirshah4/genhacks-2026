@@ -1,12 +1,14 @@
 // Style-specific instrument kits.
 // Drums, 808 and piano are real CC0 samples (see public/samples/CREDITS.md);
 // pads, bells and the electric piano lead are Tone.js synths.
+// House, drill, afrobeats and R&B get their instruments from kits.ts.
 // A fresh Band is created per playback; disposing it silences everything it scheduled.
 
 import * as Tone from 'tone'
 import { midiToFreq } from '../engine/dsp.ts'
 import { styleInfo, type StyleId } from '../engine/styles.ts'
 import { type ChordEvent, type DrumHit, type DrumType, type Grid, type Note, stepSeconds } from '../engine/types.ts'
+import { type DrumVoice, type PolyInstrument, PIANO_URLS, SAMPLES, extraBass, extraDrums, extraKeys, extraLead, isExtra } from './kits.ts'
 
 export type Parts = {
   drums: DrumHit[]
@@ -26,25 +28,12 @@ export type PlayOptions = {
   swing?: number // fraction of a 16th that off-beats are delayed (overrides the style's)
 }
 
-const SAMPLES = `${import.meta.env.BASE_URL}samples/`
-
-const PIANO_URLS: Record<string, string> = {}
-for (let o = 2; o <= 6; o++) {
-  PIANO_URLS[`A${o}`] = `A${o}.mp3`
-  PIANO_URLS[`C#${o}`] = `Cs${o}.mp3`
-  PIANO_URLS[`F${o}`] = `F${o}.mp3`
-}
-
-type PolyInstrument = {
-  triggerAttackRelease: (notes: number | number[], dur: number, time: number, vel?: number) => unknown
-}
-
 export class Band {
   private nodes: Tone.ToneAudioNode[] = []
   private sources: Tone.Noise[] = []
   private last = new Map<string, number>()
   private style: StyleId
-  private drums: Record<DrumType, Tone.Sampler>
+  private drums: Record<DrumType, DrumVoice>
   private bass: Tone.MonoSynth | Tone.Sampler
   private lead: Tone.FMSynth | Tone.Synth
   private keys: PolyInstrument
@@ -109,14 +98,20 @@ export class Band {
     }
     const snareSend = k(new Tone.Gain(1).connect(drumBus))
     snareSend.connect(k(new Tone.Gain(0.25).connect(verb)))
-    this.drums = {
-      kick: drum('kick', style === 'trap' ? -4 : -2),
-      snare: drum('snare', style === 'lofi' ? -6 : -3, snareSend),
-      hat: drum('hat', style === 'trap' ? -12 : -10),
-    }
+    this.drums = isExtra(style)
+      ? extraDrums(style, k, drumBus, snareSend)
+      : {
+          kick: drum('kick', style === 'trap' ? -4 : -2),
+          snare: drum('snare', style === 'lofi' ? -6 : -3, snareSend),
+          hat: drum('hat', style === 'trap' ? -12 : -10),
+        }
 
     // ---- bass
-    if (style === 'trap') {
+    if (isExtra(style)) {
+      const bassBus = bus(duck(master))
+      this.buses = { drums: drumBus, bass: bassBus } as Record<keyof Mix, Tone.Gain>
+      this.bass = extraBass(style, k, bassBus)
+    } else if (style === 'trap') {
       // real 808 sample, pitched to the chord roots, with a bit of grit
       const bassBus = bus(duck(master))
       this.buses = { drums: drumBus, bass: bassBus } as Record<keyof Mix, Tone.Gain>
@@ -139,7 +134,10 @@ export class Band {
     }
 
     // ---- keys (chords)
-    if (style === 'trap') {
+    if (isExtra(style)) {
+      this.buses.keys = bus(duck(verb))
+      this.keys = extraKeys(style, k, this.buses.keys)
+    } else if (style === 'trap') {
       const dark = k(new Tone.Filter(1100, 'lowpass').connect(verb))
       this.buses.keys = bus(duck(dark))
       const pad = k(new Tone.PolySynth(Tone.Synth, { oscillator: { type: 'fatsawtooth', count: 3, spread: 25 }, envelope: { attack: 0.4, decay: 0.5, sustain: 0.7, release: 1.5 } }).connect(this.buses.keys))
@@ -164,7 +162,12 @@ export class Band {
     const echoHp = k(new Tone.Filter(500, 'highpass').connect(verb))
     this.echo.connect(echoHp)
     this.buses.lead.connect(k(new Tone.Gain(style === 'boombap' ? 0.12 : 0.22).connect(this.echo)))
-    if (style === 'trap') {
+    if (isExtra(style)) {
+      this.lead = extraLead(style, k, this.buses.lead)
+      // a quiet octave-up sine shimmer, like the built-in styles
+      this.leadHi = k(new Tone.Synth({ oscillator: { type: 'sine' }, envelope: { attack: 0.005, decay: 0.5, sustain: 0.15, release: 0.4 } }).connect(this.buses.lead))
+      this.leadHi.volume.value = -24
+    } else if (style === 'trap') {
       // glassy bell / pluck
       this.lead = k(new Tone.FMSynth({ harmonicity: 3.01, modulationIndex: 10, envelope: { attack: 0.002, decay: 0.9, sustain: 0.05, release: 0.6 }, modulationEnvelope: { attack: 0.002, decay: 0.25, sustain: 0, release: 0.3 } }).connect(this.buses.lead))
       this.lead.volume.value = -11
@@ -205,7 +208,7 @@ export class Band {
 
   /** Kick sidechain: dip bass + keys right at the kick, recover over ~a 16th or two. */
   private pump(t: number, vel: number) {
-    const depth = (this.style === 'trap' ? 0.55 : this.style === 'lofi' ? 0.4 : 0.35) * Math.min(1, vel + 0.2)
+    const depth = (this.style === 'trap' || this.style === 'house' ? 0.55 : this.style === 'lofi' ? 0.4 : 0.35) * Math.min(1, vel + 0.2)
     const rel = this.style === 'trap' ? 0.22 : 0.16
     for (const g of this.ducks) {
       g.gain.setValueAtTime(1 - depth, t)
@@ -221,6 +224,11 @@ export class Band {
   private melodyNote(midi: number, dur: number, t: number, vel = 1) {
     this.lead.triggerAttackRelease(midiToFreq(midi), dur, this.safe('lead', t), vel)
     this.leadHi.triggerAttackRelease(midiToFreq(midi + 12), dur * 0.8, this.safe('leadHi', t), vel)
+  }
+
+  /** Lo-fi and R&B roll their chords instead of hitting every note at once. */
+  private strums() {
+    return this.style === 'lofi' || this.style === 'rnb'
   }
 
   /** Mono synths throw if two events share a start time; nudge duplicates forward. */
@@ -249,7 +257,7 @@ export class Band {
     }
 
     if (!mute.drums) {
-      for (const h of parts.drums) {
+      for (const h of [...parts.drums].sort((a, b) => a.step - b.step)) {
         // learned microtiming from real drummers; recorded/edited hits sit on the grid
         const t = Math.max(start, at(h.step) + (h.offset ?? 0) * sd)
         this.hit(h.type, drumNote, t, h.velocity ?? 0.8)
@@ -264,7 +272,7 @@ export class Band {
     if (!mute.chords) {
       for (const c of parts.chords) {
         const t = at(c.step)
-        if (this.style === 'lofi') {
+        if (this.strums()) {
           // gentle strum, bottom to top
           c.midis.forEach((m, i) => this.keys.triggerAttackRelease(m + tr, c.length * sd * 0.98, t + i * 0.022, 0.55))
         } else {
@@ -349,7 +357,7 @@ export class Band {
     if (!mute.melody) for (const n of e.melody) this.melodyNote(n.midi + tr, n.length * sd * 0.95, t0)
     if (!mute.chords)
       for (const c of e.chords) {
-        if (this.style === 'lofi') c.midis.forEach((m, i) => this.keys.triggerAttackRelease(m + tr, c.length * sd * 0.98, t0 + i * 0.022, 0.55))
+        if (this.strums()) c.midis.forEach((m, i) => this.keys.triggerAttackRelease(m + tr, c.length * sd * 0.98, t0 + i * 0.022, 0.55))
         else this.keys.triggerAttackRelease(c.midis.map((m) => m + tr), c.length * sd * 0.98, t0, 0.7)
       }
   }
