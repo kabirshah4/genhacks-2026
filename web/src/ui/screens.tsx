@@ -9,6 +9,7 @@ import { burnHum, burnNotes, keepBass, keepBeatbox } from '@/store/burn.ts'
 import { createPlaylist, deleteDisc, getLibrary, deletePlaylist, deleteTake, setCurrent, takeAudio, togglePlaylist, updateDisc, updateTake, useLibrary, type Disc, type Take } from '@/store/library.ts'
 import { BARS, deckDisc, discMusic, styleName } from '@/store/music.ts'
 import { download, partsToMidi } from '@/store/midi.ts'
+import { AccountPanel } from './account.tsx'
 import { CoverEditor } from './CoverEditor.tsx'
 import { DiscArt, DrumGrid, Fader, Fig, Key, MicMeter, PianoRoll, Waveform, cx } from './parts.tsx'
 
@@ -709,7 +710,7 @@ export function SettingsScreen() {
         {[
           ['microphone', 'default input · your browser asks the first time'],
           ['latency', 'auto-compensated'],
-          ['storage', 'discs, takes, playlists and covers stay in this browser'],
+          ['storage', 'discs, takes, playlists and covers stay in this browser · log in below to back up your discs'],
         ].map(([k, v]) => (
           <div key={k} className="grid min-h-14 grid-cols-[160px_1fr] items-center border-b border-ink">
             <dt className="label">{k}</dt>
@@ -717,7 +718,8 @@ export function SettingsScreen() {
           </div>
         ))}
       </dl>
-      <p className="mt-6 text-[13px] leading-relaxed text-ink-2">
+      <AccountPanel />
+      <p className="mt-10 text-[13px] leading-relaxed text-ink-2">
         Drum grooves learned from real drummers in the Groove MIDI Dataset (Google Magenta, CC BY 4.0). Drum, 808 and piano samples are public domain (Stargate sample pack, VCSL).
       </p>
     </div>
