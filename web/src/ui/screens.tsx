@@ -6,7 +6,7 @@ import { GRID_MARGIN } from '@/audio/recordTake.ts'
 import { fileSamples, sampleHum, useRecorder, type RecKind } from './recording.ts'
 import { STYLES, bpmFor, styleInfo, type StyleId } from '@/engine/styles.ts'
 import { burnHum, burnNotes, hearHum, heardFrom, keepBass, keepBeatbox, type HeardHum } from '@/store/burn.ts'
-import { createPlaylist, deleteDisc, getLibrary, deletePlaylist, deleteTake, saveDisc, setCurrent, takeAudio, togglePlaylist, updateDisc, updateTake, useLibrary, type Disc, type Take } from '@/store/library.ts'
+import { createPlaylist, deleteDisc, getLibrary, deletePlaylist, deleteTake, setCurrent, takeAudio, togglePlaylist, updateDisc, updateTake, useLibrary, type Disc, type Take } from '@/store/library.ts'
 import { BARS, deckDisc, discLength, discMusic, madeOn, styleName } from '@/store/music.ts'
 import { download, partsToMidi } from '@/store/midi.ts'
 import { CoverEditor } from './CoverEditor.tsx'
@@ -340,60 +340,13 @@ export function PlayerScreen() {
 
 // ---------------------------------------------------------------- 02 Crate
 
-/** One line of facts for a disc card: genre, tempo, key, length. */
-const discFacts = (d: Disc) => `${styleName(d.style)} · ${d.bpm} bpm · ${short(deckDisc(d).keyName ?? '')} · ${discLength(d.bpm)}`
-const discDate = (d: Disc) => (d.sample ? `starter disc · added ${madeOn(d.createdAt)}` : `made ${madeOn(d.createdAt)}`)
-
-/** "Delete this disc?" with a clear yes and no. */
-function ConfirmDelete({ title, hasTake, onYes, onNo }: { title: string; hasTake: boolean; onYes: () => void; onNo: () => void }) {
-  const box = useRef<HTMLDivElement>(null)
-  useEffect(() => box.current?.querySelector('button')?.focus(), []) // focus "keep", the safe choice
-  return (
-    <div role="alertdialog" aria-label={`Delete ${title}?`} className="mt-2 border border-ink bg-panel p-2" onKeyDown={(e) => e.key === 'Escape' && onNo()}>
-      <p className="text-[12px] normal-case">
-        Delete “{title}”?{hasTake ? ' Its hum stays in Audio.' : ''}
-      </p>
-      <div className="mt-2 flex gap-2" ref={box}>
-        <Key onClick={onNo} tip="Keep this disc">
-          keep
-        </Key>
-        <Key signal onClick={onYes} tip="Delete it · you can undo for a few seconds">
-          delete
-        </Key>
-      </div>
-    </div>
-  )
-}
-
-const UNDO_MS = 8000
-
 export function CrateScreen() {
   const lib = useLibrary()
   const [list, setList] = useState<string>('all')
   const [open, setOpen] = useState<string | null>(null)
   const [newList, setNewList] = useState('')
-  const [confirming, setConfirming] = useState<string | null>(null)
-  const [undo, setUndo] = useState<Disc | null>(null) // the last deleted disc, kept so it can come back
-  const undoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  useEffect(() => () => clearTimeout(undoTimer.current), [])
   const discs = list === 'all' ? lib.discs : lib.discs.filter((d) => d.playlists.includes(list))
   const current = lib.discs.find((d) => d.id === open)
-
-  const remove = (d: Disc) => {
-    setConfirming(null)
-    if (open === d.id) setOpen(null)
-    void deleteDisc(d.id)
-    setUndo(d)
-    clearTimeout(undoTimer.current)
-    undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS)
-  }
-  const restore = () => {
-    if (!undo) return
-    clearTimeout(undoTimer.current)
-    void saveDisc(undo) // same id, date, playlists and cover as before
-    setUndo(null)
-  }
-
   if (!lib.ready) return <p className="label">loading your crate…</p>
   return (
     <div className="space-y-10">
@@ -444,29 +397,20 @@ export function CrateScreen() {
         </nav>
 
         <section className="mt-6 lg:col-span-9 lg:mt-0" aria-label="Discs">
-          <Fig n="06">crate · {discs.length} discs · tap one to see its details, rename it, file it, or draw its cover</Fig>
+          <Fig n="06">crate · {discs.length} discs · tap one to rename it, file it, or draw its cover</Fig>
           {discs.length === 0 && <p className="mt-6 text-[14px] text-ink-2">No discs here yet. Hum one on the Player (press R), or add discs to this playlist.</p>}
           <div className="mt-5 grid grid-cols-2 gap-x-5 gap-y-8 sm:grid-cols-3 xl:grid-cols-4">
             {discs.map((d) => (
-              <div key={d.id} className="group relative">
-                <button onClick={() => setOpen(d.id)} className="key block w-full text-left" aria-label={`Open ${d.title}`} aria-pressed={open === d.id} data-tip="Details, name, playlists and cover">
-                  <div className="relative transition-transform duration-200 ease-out group-hover:-translate-y-0.5">
-                    <DiscArt info={deckDisc(d)} size="fill" className="w-full max-w-[168px]" />
-                  </div>
-                  <p className="mt-3 pr-10 text-[14px]">{d.title}</p>
-                  <p className="label">{discFacts(d)}</p>
-                  <p className="label text-ink-3">{discDate(d)}</p>
-                </button>
-                <button
-                  aria-label={`Delete ${d.title}`}
-                  data-tip="Delete this disc"
-                  onClick={() => setConfirming(d.id)}
-                  className="key absolute right-0 top-0 grid size-9 place-items-center border border-ink bg-panel text-[12px] text-ink-2 hover:bg-white hover:text-ink sm:opacity-0 sm:focus-visible:opacity-100 sm:group-hover:opacity-100"
-                >
-                  ✕
-                </button>
-                {confirming === d.id && <ConfirmDelete title={d.title} hasTake={!!d.takeId} onYes={() => remove(d)} onNo={() => setConfirming(null)} />}
-              </div>
+              <button key={d.id} onClick={() => setOpen(d.id)} className="key group text-left" aria-label={`Edit ${d.title}`} aria-pressed={open === d.id}>
+                <div className="relative transition-transform duration-200 ease-out group-hover:-translate-y-0.5">
+                  <DiscArt info={deckDisc(d)} size="fill" className="w-full max-w-[168px]" />
+                </div>
+                <p className="mt-3 text-[14px]">{d.title}</p>
+                <p className="label">
+                  {styleName(d.style)} · {d.bpm} · {deckDisc(d).keyName}
+                  {d.sample ? ' · sample' : ''}
+                </p>
+              </button>
             ))}
           </div>
         </section>
@@ -496,12 +440,14 @@ export function CrateScreen() {
                 ))}
               </div>
             </div>
-            <div>
-              <Key onClick={() => setConfirming(current.id)} tip="Delete this disc">
-                delete disc
-              </Key>
-              {confirming === current.id && <ConfirmDelete title={current.title} hasTake={!!current.takeId} onYes={() => remove(current)} onNo={() => setConfirming(null)} />}
-            </div>
+            <Key
+              onClick={() => {
+                setOpen(null)
+                void deleteDisc(current.id)
+              }}
+            >
+              delete disc
+            </Key>
           </section>
           <CoverEditor
             key={current.id}
@@ -513,18 +459,6 @@ export function CrateScreen() {
             }}
             onClose={() => setOpen(null)}
           />
-        </div>
-      )}
-
-      {undo && (
-        <div role="status" className="toast-in fixed bottom-20 left-1/2 z-30 flex w-[min(92vw,460px)] -translate-x-1/2 items-center gap-3 border border-ink bg-ink py-2 pl-4 pr-2 text-ground sm:bottom-6">
-          <p className="min-w-0 flex-1 truncate text-[13px] normal-case">deleted “{undo.title}”</p>
-          <Key signal onClick={restore} tip="Bring the disc back">
-            undo
-          </Key>
-          <button aria-label="Dismiss" data-tip="Dismiss" onClick={() => setUndo(null)} className="key grid size-11 place-items-center text-[12px] text-ground/70 hover:text-ground">
-            ✕
-          </button>
         </div>
       )}
     </div>
