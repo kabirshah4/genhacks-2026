@@ -36,12 +36,24 @@ export type Take = {
   createdAt: number
 }
 
+/** A deleted disc, kept for TRASH_DAYS so it can be brought back. */
+export type Trashed = { id: string; disc: Disc; deletedAt: number }
+export const TRASH_DAYS = 30
+
 export type Playlist = { id: string; name: string; createdAt: number }
 
-type State = { ready: boolean; discs: Disc[]; takes: Take[]; playlists: Playlist[]; current: string | null }
+type State = {
+  ready: boolean
+  discs: Disc[]
+  takes: Take[]
+  playlists: Playlist[]
+  current: string | null
+  trash: Trashed[] // newest first
+  added: { id: string; at: number } | null // a disc that was just made (for the "added" moment)
+}
 
 // `current` = the disc last put in the HB-1; the Studio edits it.
-let state: State = { ready: false, discs: [], takes: [], playlists: [], current: localStorage.getItem('murmur.current') }
+let state: State = { ready: false, discs: [], takes: [], playlists: [], current: localStorage.getItem('murmur.current'), trash: [], added: null }
 const subs = new Set<() => void>()
 const emit = () => subs.forEach((f) => f())
 const set = (next: Partial<State>) => {
@@ -76,6 +88,11 @@ let loading: Promise<void> | null = null
 export function loadLibrary(seed: () => Disc[]): Promise<void> {
   loading ??= (async () => {
     let [discs, takes, playlists] = await Promise.all([getAll<Disc>('discs'), getAll<Take>('takes'), getAll<Playlist>('playlists')])
+    // recently deleted: drop anything older than TRASH_DAYS
+    const cutoff = Date.now() - TRASH_DAYS * 86400e3
+    const allTrash = await getAll<Trashed>('trash')
+    const trash = allTrash.filter((t) => t.deletedAt >= cutoff).sort((a, b) => b.deletedAt - a.deletedAt)
+    await Promise.all(allTrash.filter((t) => t.deletedAt < cutoff).map((t) => del('trash', t.id)))
     if (!discs.length && !takes.length && !localStorage.getItem('murmur.seeded')) {
       discs = seed()
       playlists = [
@@ -98,7 +115,7 @@ export function loadLibrary(seed: () => Disc[]): Promise<void> {
     } catch {
       // nothing to migrate
     }
-    set({ ready: true, discs: newest(discs), takes: newest(takes), playlists: newest(playlists) })
+    set({ ready: true, discs: newest(discs), takes: newest(takes), playlists: newest(playlists), trash })
   })()
   return loading
 }
@@ -106,8 +123,14 @@ export function loadLibrary(seed: () => Disc[]): Promise<void> {
 // ---------------------------------------------------------------- discs
 
 export async function saveDisc(d: Disc) {
-  set({ discs: newest([d, ...state.discs.filter((x) => x.id !== d.id)]) })
+  const isNew = !state.discs.some((x) => x.id === d.id) && !state.trash.some((t) => t.id === d.id)
+  set({ discs: newest([d, ...state.discs.filter((x) => x.id !== d.id)]), ...(isNew && state.ready ? { added: { id: d.id, at: Date.now() } } : {}) })
   await put('discs', d)
+}
+
+/** Clear the "just added" moment once it has been shown. */
+export function clearAdded() {
+  if (state.added) set({ added: null })
 }
 
 export async function updateDisc(id: string, patch: Partial<Disc>) {
@@ -115,9 +138,29 @@ export async function updateDisc(id: string, patch: Partial<Disc>) {
   if (d) await saveDisc({ ...d, ...patch })
 }
 
+/** Moves a disc to Recently deleted (kept TRASH_DAYS days). */
 export async function deleteDisc(id: string) {
-  set({ discs: state.discs.filter((x) => x.id !== id) })
+  const d = state.discs.find((x) => x.id === id)
+  if (!d) return
+  const item: Trashed = { id, disc: d, deletedAt: Date.now() }
+  set({ discs: state.discs.filter((x) => x.id !== id), trash: [item, ...state.trash.filter((t) => t.id !== id)] })
+  await put('trash', item)
   await del('discs', id)
+}
+
+/** Brings a disc back from Recently deleted. */
+export async function restoreDisc(id: string) {
+  const t = state.trash.find((x) => x.id === id)
+  if (!t) return
+  set({ trash: state.trash.filter((x) => x.id !== id), discs: newest([t.disc, ...state.discs.filter((x) => x.id !== id)]) })
+  await put('discs', t.disc)
+  await del('trash', id)
+}
+
+/** Deletes a disc for good (from Recently deleted). */
+export async function purgeDisc(id: string) {
+  set({ trash: state.trash.filter((x) => x.id !== id) })
+  await del('trash', id)
 }
 
 // ---------------------------------------------------------------- takes (raw audio lives in its own store)

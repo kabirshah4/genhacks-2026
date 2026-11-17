@@ -6,7 +6,7 @@ import { GRID_MARGIN } from '@/audio/recordTake.ts'
 import { fileSamples, sampleHum, useRecorder, type RecKind } from './recording.ts'
 import { STYLES, styleInfo } from '@/engine/styles.ts'
 import { burnHum, burnNotes, keepBass, keepBeatbox } from '@/store/burn.ts'
-import { createPlaylist, deleteDisc, getLibrary, deletePlaylist, deleteTake, setCurrent, takeAudio, togglePlaylist, updateDisc, updateTake, useLibrary, type Disc, type Take } from '@/store/library.ts'
+import { TRASH_DAYS, createPlaylist, deleteDisc, getLibrary, purgeDisc, restoreDisc, deletePlaylist, deleteTake, setCurrent, takeAudio, togglePlaylist, updateDisc, updateTake, useLibrary, type Disc, type Take } from '@/store/library.ts'
 import { BARS, deckDisc, discMusic, styleName } from '@/store/music.ts'
 import { download, partsToMidi } from '@/store/midi.ts'
 import { CoverEditor } from './CoverEditor.tsx'
@@ -79,7 +79,7 @@ export function PlayerScreen() {
     b.setTone(c.tone)
     b.setSpace(c.space)
     starts.current++
-    b.startLoop(discMusic(d).parts, { bpm: c.bpm * c.speed, bars: BARS }, optsFor(c))
+    b.startLoop(discMusic(d).parts, { bpm: c.bpm * c.speed, bars: BARS }, optsFor(c), {}, true)
     setPlaying(true)
   }
   useEffect(() => () => stop(), []) // leaving the tab stops the music
@@ -130,6 +130,23 @@ export function PlayerScreen() {
     if (!disc) return setNote('drop a disc in first')
     if (playing) stop()
     else void play(disc)
+  }
+  // hover a disc + Delete: remove it, with a few seconds to undo
+  const [removed, setRemoved] = useState<Disc | null>(null)
+  const undoTimer = useRef(0)
+  const onDelete = (uid: string) => {
+    const d = getLibrary().discs.find((x) => x.id === uid)
+    if (!d) return
+    if (inserted === uid) onEject()
+    void deleteDisc(uid)
+    setRemoved(d)
+    clearTimeout(undoTimer.current)
+    undoTimer.current = window.setTimeout(() => setRemoved(null), 6000)
+  }
+  const undoDelete = () => {
+    if (removed) void restoreDisc(removed.id)
+    clearTimeout(undoTimer.current)
+    setRemoved(null)
   }
   const onShuffle = () => {
     if (!disc) return
@@ -199,6 +216,7 @@ export function PlayerScreen() {
 
   return (
     <div className="grid gap-x-6 lg:grid-cols-12">
+      {removed && <UndoToast text={`moved “${removed.title}” to recently deleted`} onUndo={undoDelete} />}
       <section className="relative lg:col-span-9" aria-label="The machine and your discs">
         <Fig n="02" className="absolute left-0 top-3 z-[1]">
           hb-1 · disc as reel
@@ -221,6 +239,7 @@ export function PlayerScreen() {
                 onShuffle={onShuffle}
                 onRecord={() => void onRecord()}
                 onBpm={setBpm}
+                onDelete={onDelete}
               />
             </Suspense>
           ) : (
@@ -330,9 +349,33 @@ export function CrateScreen() {
   const [newList, setNewList] = useState('')
   const discs = list === 'all' ? lib.discs : lib.discs.filter((d) => d.playlists.includes(list))
   const current = lib.discs.find((d) => d.id === open)
+  const inTrash = list === 'trash'
+  useEffect(() => {
+    if (inTrash && lib.ready && lib.trash.length === 0) setList('all') // emptied it: back to the crate
+  }, [inTrash, lib.ready, lib.trash.length])
+  // delete straight from the grid, with a few seconds to undo (it also sits in Recently deleted)
+  const [removed, setRemoved] = useState<Disc | null>(null)
+  const undoTimer = useRef(0)
+  const remove = (d: Disc) => {
+    if (open === d.id) setOpen(null)
+    void deleteDisc(d.id)
+    setRemoved(d)
+    clearTimeout(undoTimer.current)
+    undoTimer.current = window.setTimeout(() => setRemoved(null), 6000)
+  }
   if (!lib.ready) return <p className="label">loading your crate…</p>
   return (
     <div className="space-y-10">
+      {removed && (
+        <UndoToast
+          text={`moved “${removed.title}” to recently deleted`}
+          onUndo={() => {
+            void restoreDisc(removed.id)
+            clearTimeout(undoTimer.current)
+            setRemoved(null)
+          }}
+        />
+      )}
       <div className="grid gap-x-6 lg:grid-cols-12">
         <nav aria-label="Playlists" className="lg:col-span-3">
           <Fig n="05">playlists</Fig>
@@ -345,6 +388,7 @@ export function CrateScreen() {
                   <button
                     onClick={() => setList(p.id)}
                     aria-pressed={on}
+                    data-tip={p.id === 'all' ? `Show all ${count} discs` : `Show the ${count} disc${count === 1 ? '' : 's'} in “${p.name}”`}
                     className={cx('key flex min-h-12 w-full items-center justify-between gap-6 border border-ink px-3 text-left uppercase tracking-[0.1em] lg:border-0 lg:border-b', on ? 'bg-ink text-ground' : 'hover:bg-panel')}
                   >
                     <span className="text-[12px]">{p.name}</span>
@@ -366,6 +410,19 @@ export function CrateScreen() {
               )
             })}
           </ul>
+          {lib.trash.length > 0 && (
+            <button
+              onClick={() => setList('trash')}
+              aria-pressed={inTrash}
+              data-tip="Discs you deleted in the last 30 days. Bring them back from here."
+              className={cx('key mt-2 flex min-h-12 w-full items-center justify-between gap-6 border border-dashed border-ink px-3 text-left uppercase tracking-[0.1em]', inTrash ? 'bg-ink text-ground' : 'hover:bg-panel')}
+            >
+              <span className="flex items-center gap-2 text-[12px]">
+                <TrashIcon className="h-3.5 w-3.5" /> recently deleted
+              </span>
+              <span className="text-[12px] tabular-nums">{lib.trash.length}</span>
+            </button>
+          )}
           <form
             className="mt-3 flex gap-2"
             onSubmit={(e) => {
@@ -379,24 +436,79 @@ export function CrateScreen() {
           </form>
         </nav>
 
+        {inTrash ? (
+          <section className="mt-6 lg:col-span-9 lg:mt-0" aria-label="Recently deleted">
+            <Fig n="06">recently deleted · {lib.trash.length} · kept for {TRASH_DAYS} days, then gone for good</Fig>
+            {lib.trash.length === 0 && <p className="mt-6 text-[14px] text-ink-2">Nothing here. Deleted discs wait here for {TRASH_DAYS} days.</p>}
+            <div className="mt-5 grid grid-cols-2 gap-x-5 gap-y-8 sm:grid-cols-3 xl:grid-cols-4">
+              {lib.trash.map((t) => {
+                const daysLeft = Math.max(1, Math.ceil(TRASH_DAYS - (Date.now() - t.deletedAt) / 86400e3))
+                return (
+                  <div key={t.id}>
+                    <DiscArt info={deckDisc(t.disc)} size="fill" className="w-full max-w-[168px] opacity-60 grayscale-[0.6]" />
+                    <p className="mt-3 text-[14px]">{t.disc.title}</p>
+                    <p className="label">
+                      made {shortDate(t.disc.createdAt)} · deleted {ago(t.deletedAt)} · {daysLeft}d left
+                    </p>
+                    <div className="mt-2 flex gap-2">
+                      <Key onClick={() => void restoreDisc(t.id)} tip={`Put “${t.disc.title}” back in your crate`}>
+                        restore
+                      </Key>
+                      <Key
+                        onClick={() => {
+                          if (confirm(`Delete “${t.disc.title}” forever? This can't be undone.`)) void purgeDisc(t.id)
+                        }}
+                        tip="Delete it for good. Can't be undone."
+                      >
+                        delete forever
+                      </Key>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+        ) : (
         <section className="mt-6 lg:col-span-9 lg:mt-0" aria-label="Discs">
-          <Fig n="06">crate · {discs.length} discs · tap one to rename it, file it, or draw its cover</Fig>
+          <Fig n="06">crate · {discs.length} discs · hover a disc to redesign or delete it</Fig>
           {discs.length === 0 && <p className="mt-6 text-[14px] text-ink-2">No discs here yet. Hum one on the Player (press R), or add discs to this playlist.</p>}
           <div className="mt-5 grid grid-cols-2 gap-x-5 gap-y-8 sm:grid-cols-3 xl:grid-cols-4">
             {discs.map((d) => (
-              <button key={d.id} onClick={() => setOpen(d.id)} className="key group text-left" aria-label={`Edit ${d.title}`} aria-pressed={open === d.id}>
-                <div className="relative transition-transform duration-200 ease-out group-hover:-translate-y-0.5">
-                  <DiscArt info={deckDisc(d)} size="fill" className="w-full max-w-[168px]" />
+              <div key={d.id} className={cx('group relative', lib.added?.id === d.id && 'disc-added')}>
+                <div className="relative w-full max-w-[168px] transition-transform duration-200 ease-out group-hover:-translate-y-0.5 group-focus-within:-translate-y-0.5">
+                  <button onClick={() => setOpen(d.id)} className="key block w-full rounded-full" aria-label={`Redesign ${d.title}`} aria-pressed={open === d.id} data-notip>
+                    <DiscArt info={deckDisc(d)} size="fill" className="w-full" />
+                    {/* hover card: the bottom of the disc turns into a label with the name + what a click does */}
+                    <span className="disc-hover pointer-events-none absolute inset-0 overflow-hidden rounded-full" aria-hidden>
+                      <span className="absolute inset-x-0 bottom-0 flex h-[50%] flex-col items-center border-t border-ink bg-panel/95 px-[14%] pt-[6%] text-center">
+                        <span className="w-full truncate text-[11.5px] font-semibold leading-tight">{d.title}</span>
+                        <span className="label mt-0.5 flex items-center gap-1 whitespace-nowrap text-[8.5px] tracking-[0.1em]">
+                          <CursorIcon className="h-3 w-3" /> click to redesign
+                        </span>
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    onClick={() => remove(d)}
+                    aria-label={`Delete ${d.title}`}
+                    data-tip={`Delete “${d.title}”. It goes to Recently deleted for ${TRASH_DAYS} days.`}
+                    className="disc-trash key absolute bottom-[5%] left-1/2 grid h-7 w-7 -translate-x-1/2 place-items-center rounded-full bg-signal text-white shadow-[0_2px_6px_-2px_rgb(0_0_0/0.4)] hover:brightness-110"
+                  >
+                    <TrashIcon className="h-3.5 w-3.5" />
+                  </button>
+                  {lib.added?.id === d.id && <span className="added-tag label absolute -right-1 top-1 bg-signal px-1.5 py-0.5 text-[9.5px] text-white">new</span>}
                 </div>
                 <p className="mt-3 text-[14px]">{d.title}</p>
                 <p className="label">
                   {styleName(d.style)} · {d.bpm} · {deckDisc(d).keyName}
                   {d.sample ? ' · sample' : ''}
                 </p>
-              </button>
+                <p className="label mt-0.5 text-ink-3">made {shortDate(d.createdAt)}</p>
+              </div>
             ))}
           </div>
         </section>
+        )}
       </div>
 
       {current && (
@@ -423,10 +535,8 @@ export function CrateScreen() {
               </div>
             </div>
             <Key
-              onClick={() => {
-                setOpen(null)
-                void deleteDisc(current.id)
-              }}
+              onClick={() => remove(current)}
+              tip="Move this disc to Recently deleted"
             >
               delete disc
             </Key>
@@ -521,7 +631,7 @@ export function RecordingsScreen() {
             }}
           />
           {(['all', 'hum', 'beatbox', 'bass'] as const).map((k) => (
-            <Key key={k} pressed={kind === k} onClick={() => setKind(k)}>
+            <Key key={k} pressed={kind === k} onClick={() => setKind(k)} tip={k === 'all' ? 'Show every take' : `Only show ${k} takes`}>
               {k}
             </Key>
           ))}
@@ -722,4 +832,43 @@ export function SettingsScreen() {
       </p>
     </div>
   )
+}
+
+// ---------------------------------------------------------------- small shared bits
+
+function UndoToast({ text, onUndo }: { text: string; onUndo: () => void }) {
+  return (
+    <div role="status" className="toast-in fixed bottom-20 left-1/2 z-40 flex -translate-x-1/2 items-center gap-4 border border-ink bg-ink py-2 pl-4 pr-2 text-[12px] text-ground sm:bottom-8">
+      <span>{text}</span>
+      <button onClick={onUndo} data-tip="Bring the disc back" className="key min-h-9 border border-ground/40 px-3 text-[11px] font-medium uppercase tracking-[0.12em] hover:bg-ground hover:text-ink">
+        undo
+      </button>
+    </div>
+  )
+}
+
+export function TrashIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+      <path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />
+    </svg>
+  )
+}
+
+function CursorIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+      <path d="M5 3l14 7-6 2-2 6z" />
+    </svg>
+  )
+}
+
+const shortDate = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+function ago(t: number) {
+  const m = Math.round((Date.now() - t) / 60000)
+  if (m < 1) return 'just now'
+  if (m < 60) return `${m}m ago`
+  const h = Math.round(m / 60)
+  if (h < 24) return `${h}h ago`
+  return `${Math.round(h / 24)}d ago`
 }

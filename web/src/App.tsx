@@ -5,6 +5,9 @@ import { useEffect, useState, type KeyboardEvent } from 'react'
 import { CrateScreen, PlayerScreen, RecordingsScreen, SettingsScreen, StudioScreen } from '@/ui/screens.tsx'
 import { FriendsScreen } from '@/ui/friends.tsx'
 import { cx } from '@/ui/parts.tsx'
+import { Tooltips } from '@/ui/Tooltip.tsx'
+import { Intro } from '@/ui/Intro.tsx'
+import { AddedBanner } from '@/ui/Added.tsx'
 import { loadLibrary } from '@/store/library.ts'
 import { starterDiscs } from '@/store/music.ts'
 
@@ -91,6 +94,10 @@ export default function App() {
           <current.Screen />
         </main>
       </div>
+
+      <Tooltips />
+      <Intro />
+      <AddedBanner />
 
       {/* phone: bottom tab bar */}
       <nav className="fixed inset-x-0 bottom-0 z-10 flex border-t border-ink bg-ground pb-[env(safe-area-inset-bottom)] sm:hidden" aria-label="Sections">
