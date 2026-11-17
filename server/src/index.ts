@@ -2,14 +2,19 @@
 //
 //   POST /rooms          → { code }  (a fresh 4-letter room code)
 //   GET  /rooms/:code    → WebSocket (Upgrade) into that room
+//   /auth/* and /me/*    → accounts and saved discs (see accounts.ts)
 //
 // One Durable Object per room. Only note data travels (never audio): a whole part is a few KB.
 // Every message is validated; rooms clean themselves up a day after the last activity.
 
 import { DurableObject } from 'cloudflare:workers'
+import { Accounts, handleAccounts } from './accounts'
+
+export { Accounts }
 
 export interface Env {
   ROOM: DurableObjectNamespace<Room>
+  ACCOUNTS: DurableObjectNamespace<Accounts>
 }
 
 type Part = 'melody' | 'bass' | 'drums'
@@ -34,8 +39,9 @@ const CODE = /^[A-HJ-KM-NP-Z]{4}$/
 
 const cors = (origin: string | null) => ({
   'Access-Control-Allow-Origin': origin ?? '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'content-type',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'content-type, authorization',
+  'Access-Control-Max-Age': '600',
   Vary: 'Origin',
 })
 
@@ -44,6 +50,9 @@ export default {
     const url = new URL(req.url)
     const origin = req.headers.get('Origin')
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors(origin) })
+
+    const account = await handleAccounts(req, env, cors(origin))
+    if (account) return account
 
     if (url.pathname === '/rooms' && req.method === 'POST') {
       // only POST makes a room; a code nobody created can't be joined
