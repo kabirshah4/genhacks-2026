@@ -838,10 +838,11 @@ function drawOled(c: HTMLCanvasElement, a: string, b: string, live: boolean) {
   g.fillStyle = '#f4f4f0'
   g.font = `600 ${c.height * 0.24}px "IBM Plex Mono", ui-monospace, monospace`
   g.textBaseline = 'middle'
-  g.fillText(a, c.height * 0.3, c.height * 0.36)
+  const room = c.width - c.height * 0.55 // long lines squeeze to fit, clear of the live dot
+  g.fillText(a, c.height * 0.3, c.height * 0.36, room)
   g.font = `500 ${c.height * 0.17}px "IBM Plex Mono", ui-monospace, monospace`
   g.fillStyle = '#9a9a96'
-  g.fillText(b, c.height * 0.3, c.height * 0.7)
+  g.fillText(b, c.height * 0.3, c.height * 0.7, room)
   if (live) {
     g.fillStyle = '#ff5a1f'
     g.beginPath()

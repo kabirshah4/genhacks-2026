@@ -19,7 +19,7 @@ export function GenrePicker({ hum, initial, onBurn, onCancel }: { hum: HeardHum;
   const band = useRef<Band | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const token = useRef(0)
-  const first = useRef<HTMLButtonElement>(null)
+  const cards = useRef<Partial<Record<StyleId, HTMLButtonElement | null>>>({})
 
   const stopPreview = () => {
     token.current++
@@ -29,7 +29,7 @@ export function GenrePicker({ hum, initial, onBurn, onCancel }: { hum: HeardHum;
     setPreviewing(null)
   }
   useEffect(() => () => stopPreview(), [])
-  useEffect(() => first.current?.focus(), [])
+  useEffect(() => cards.current[initial ?? 'lofi']?.focus(), []) // on open only
 
   const preview = async (style: StyleId) => {
     stopPreview()
@@ -50,16 +50,23 @@ export function GenrePicker({ hum, initial, onBurn, onCancel }: { hum: HeardHum;
     onBurn(style, bpmFor(style, hum.bpm))
   }
 
-  // 1–7 preview a genre, Enter burns the chosen one, Esc closes
+  // 1–7 preview a genre, Enter burns the chosen one, Esc closes.
+  // Focus follows the number keys, so Enter on the chosen card burns it instead of replaying it.
   const keys = useRef<(e: KeyboardEvent) => void>(() => {})
   useEffect(() => {
     keys.current = (e: KeyboardEvent) => {
       const n = Number(e.key)
-      if (n >= 1 && n <= STYLES.length) void preview(STYLES[n - 1].id)
-      else if (e.key === 'Escape') {
+      if (n >= 1 && n <= STYLES.length) {
+        const { id } = STYLES[n - 1]
+        cards.current[id]?.focus()
+        void preview(id)
+      } else if (e.key === 'Escape') {
         stopPreview()
         onCancel()
-      } else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) burn()
+      } else if (e.key === 'Enter' && (!(e.target instanceof HTMLButtonElement) || e.target === cards.current[chosen])) {
+        e.preventDefault() // don't also click the card
+        burn()
+      }
     }
   })
   useEffect(() => {
@@ -90,7 +97,9 @@ export function GenrePicker({ hum, initial, onBurn, onCancel }: { hum: HeardHum;
             return (
               <button
                 key={s.id}
-                ref={i === 0 ? first : undefined}
+                ref={(el) => {
+                  cards.current[s.id] = el
+                }}
                 role="radio"
                 aria-checked={on}
                 data-tip={live ? 'Playing a preview · tap again to replay' : `Hear your tune as ${s.name}`}

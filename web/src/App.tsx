@@ -62,7 +62,7 @@ export default function App() {
           <h1 className="display text-[56px] sm:text-[104px]">HB-1</h1>
           <div className="mb-2 hidden text-right sm:block">
             <p className="label">murmur · hum-to-beat machine</p>
-            <p className="label text-ink-3">phase 4 · friends</p>
+            <p className="label text-ink-3">hum it, hear it as a beat</p>
           </div>
         </header>
 
