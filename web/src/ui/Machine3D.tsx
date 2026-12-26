@@ -10,6 +10,7 @@
 // on slow devices; the model is ~300 KB / 14k triangles with baked ambient occlusion,
 // and geometry/materials/textures are shared and disposed.
 
+import { tipAt } from '@/ui/Tooltip.tsx'
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { ContactShadows, Environment, Lightformer, PerformanceMonitor, useGLTF, useTexture } from '@react-three/drei'
@@ -34,6 +35,7 @@ export type DeckProps = {
   onShuffle: () => void
   onRecord: () => void
   onBpm: (bpm: number) => void
+  onDelete?: (uid: string) => void
 }
 
 const MODEL = `${import.meta.env.BASE_URL}models/mr1.glb`
@@ -393,6 +395,24 @@ function World(p: DeckProps & { visible: React.RefObject<boolean> }) {
   const gltf = useGLTF(MODEL) as unknown as GLTFModel
   const seatLocal = useMemo(() => gltf.scene.getObjectByName('seat')?.position.clone() ?? new THREE.Vector3(0, 0.6, -0.6), [gltf])
   const cb = useRef(p)
+  // hover a disc and press Delete (or Backspace) to remove it
+  const hoveredDisc = useRef<string | null>(null)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return
+      const t = e.target as HTMLElement | null
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return
+      const uid = hoveredDisc.current
+      if (!uid || !cb.current.onDelete) return
+      e.preventDefault()
+      hoveredDisc.current = null
+      tipAt(null)
+      document.body.style.cursor = ''
+      cb.current.onDelete(uid)
+    }
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  }, [])
   useEffect(() => {
     cb.current = p
     invalidate()
@@ -730,10 +750,15 @@ function World(p: DeckProps & { visible: React.RefObject<boolean> }) {
           onPointerUp={discUp(d.uid, i)}
           onPointerOver={(e) => {
             e.stopPropagation()
+            hoveredDisc.current = d.uid
             if (!rt(d.uid, i).press) document.body.style.cursor = 'grab'
+            const how = d.uid === p.inserted ? 'Playing now' : 'Drag into the machine to play'
+            tipAt(`“${d.name}” · ${how} · press Delete to remove`, e.nativeEvent.clientX, e.nativeEvent.clientY)
           }}
           onPointerOut={() => {
+            if (hoveredDisc.current === d.uid) hoveredDisc.current = null
             if (!rt(d.uid, i).press) document.body.style.cursor = ''
+            tipAt(null)
           }}
         >
           <Disc info={d} />
@@ -813,10 +838,11 @@ function drawOled(c: HTMLCanvasElement, a: string, b: string, live: boolean) {
   g.fillStyle = '#f4f4f0'
   g.font = `600 ${c.height * 0.24}px "IBM Plex Mono", ui-monospace, monospace`
   g.textBaseline = 'middle'
-  g.fillText(a, c.height * 0.3, c.height * 0.36)
+  const room = c.width - c.height * 0.55 // long lines squeeze to fit, clear of the live dot
+  g.fillText(a, c.height * 0.3, c.height * 0.36, room)
   g.font = `500 ${c.height * 0.17}px "IBM Plex Mono", ui-monospace, monospace`
   g.fillStyle = '#9a9a96'
-  g.fillText(b, c.height * 0.3, c.height * 0.7)
+  g.fillText(b, c.height * 0.3, c.height * 0.7, room)
   if (live) {
     g.fillStyle = '#ff5a1f'
     g.beginPath()
@@ -980,9 +1006,13 @@ function Machine({
           invalidate()
         }
         document.body.style.cursor = ''
+        tipAt(null)
       }}
       onPointerOver={(e) => {
-        document.body.style.cursor = partOf(e.object) ? 'pointer' : partOfKnob(e.object, knob) ? 'ns-resize' : 'grab'
+        const k = partOf(e.object)
+        document.body.style.cursor = k ? 'pointer' : partOfKnob(e.object, knob) ? 'ns-resize' : 'grab'
+        const text = k ? MACHINE_TIPS[k] : partOfKnob(e.object, knob) ? 'Tempo: drag up or down to speed up or slow down' : null
+        tipAt(text, e.nativeEvent.clientX, e.nativeEvent.clientY)
       }}
     >
       <primitive object={scene} />
@@ -1000,6 +1030,14 @@ function Machine({
       </mesh>
     </group>
   )
+}
+
+const MACHINE_TIPS: Record<Interactive, string | null> = {
+  key_rec: 'Record: hum a tune to make a new disc',
+  key_play: 'Play or stop the disc in the machine',
+  key_eject: 'Eject: put the disc back in the tray',
+  btn_shuf: 'Shuffle: try a different drum groove',
+  btn_b: null,
 }
 
 const partOfKnob = (o: THREE.Object3D | null, knob: THREE.Object3D) => {

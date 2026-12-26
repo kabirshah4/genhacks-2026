@@ -14,7 +14,7 @@ export interface Env {
 
 type Part = 'melody' | 'bass' | 'drums'
 const PARTS: Part[] = ['melody', 'bass', 'drums']
-const STYLES = ['lofi', 'trap', 'boombap'] as const
+const STYLES = ['lofi', 'trap', 'boombap', 'house', 'drill', 'afrobeats', 'rnb'] as const // keep in step with web/src/engine/styles.ts
 type Style = (typeof STYLES)[number]
 
 type Member = { id: string; name: string; part: Part | null; color: number }

@@ -2,8 +2,8 @@
 // Everything stays in this browser; nothing is uploaded.
 
 const NAME = 'murmur'
-const VERSION = 1
-export const STORES = ['discs', 'takes', 'playlists', 'audio'] as const
+const VERSION = 2 // v2: + trash (recently deleted)
+export const STORES = ['discs', 'takes', 'playlists', 'audio', 'trash'] as const
 export type StoreName = (typeof STORES)[number]
 
 let dbp: Promise<IDBDatabase> | null = null
@@ -14,7 +14,12 @@ function open(): Promise<IDBDatabase> {
     req.onupgradeneeded = () => {
       for (const s of STORES) if (!req.result.objectStoreNames.contains(s)) req.result.createObjectStore(s, { keyPath: s === 'audio' ? 'id' : 'id' })
     }
-    req.onsuccess = () => resolve(req.result)
+    req.onsuccess = () => {
+      // let a newer version of the app (another tab) upgrade the database instead of hanging
+      req.result.onversionchange = () => req.result.close()
+      resolve(req.result)
+    }
+    req.onblocked = () => console.warn('murmur: database upgrade waiting for another tab to close')
     req.onerror = () => reject(req.error)
   })
   return dbp

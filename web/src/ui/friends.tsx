@@ -316,7 +316,7 @@ function RoomView({ code, name, onLeave }: { code: string; name: string; onLeave
         <Key signal onClick={() => void play()}>
           {playing ? '■ stop' : '▶ play the beat'}
         </Key>
-        <div className="flex gap-2" role="group" aria-label="Style">
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Style">
           {STYLES.map((st) => (
             <Key key={st.id} pressed={s.style === st.id} onClick={() => send({ t: 'style', style: st.id })}>
               {st.name}

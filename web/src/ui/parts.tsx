@@ -26,6 +26,7 @@ export function Key({
   className,
   label,
   pressed,
+  tip,
 }: {
   children: ReactNode
   signal?: boolean
@@ -33,12 +34,14 @@ export function Key({
   className?: string
   label?: string
   pressed?: boolean
+  tip?: string // short hover hint, shown by the global tooltip (data-tip)
 }) {
   return (
     <button
       onClick={onClick}
       aria-label={label}
       aria-pressed={pressed}
+      data-tip={tip}
       className={cx(
         'key inline-flex min-h-11 items-center justify-center gap-2 border px-3 text-[11px] font-medium uppercase tracking-[0.12em]',
         signal ? 'border-signal bg-signal text-white' : pressed ? 'border-ink bg-ink text-ground' : 'border-ink bg-panel text-ink hover:bg-white',
